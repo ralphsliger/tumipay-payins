@@ -2,6 +2,7 @@ package com.tumipay.model.ledger;
 
 import com.tumipay.model.asset.AssetDeployment;
 import com.tumipay.model.money.MinorUnits;
+import com.tumipay.model.time.TimestampPrecision;
 import com.tumipay.model.transfer.TransferIdentity;
 import java.time.Instant;
 import java.util.List;
@@ -34,7 +35,7 @@ public final class JournalEntry {
     this.transfer = Objects.requireNonNull(transfer);
     this.kind = Objects.requireNonNull(kind);
     this.amount = Objects.requireNonNull(amount);
-    this.recordedAt = Objects.requireNonNull(recordedAt);
+    this.recordedAt = TimestampPrecision.canonical(recordedAt);
     this.reversesEntryId = Objects.requireNonNull(reversesEntryId);
     validatePostings(postings);
     this.postings = List.copyOf(postings);

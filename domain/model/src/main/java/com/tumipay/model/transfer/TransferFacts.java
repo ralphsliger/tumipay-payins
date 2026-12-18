@@ -3,6 +3,7 @@ package com.tumipay.model.transfer;
 import com.tumipay.model.asset.AssetDeployment;
 import com.tumipay.model.exception.DomainRuleViolation;
 import com.tumipay.model.money.MinorUnits;
+import com.tumipay.model.time.TimestampPrecision;
 import java.time.Instant;
 import java.util.Objects;
 
@@ -21,7 +22,7 @@ public record TransferFacts(
     Objects.requireNonNull(source);
     Objects.requireNonNull(destination);
     Objects.requireNonNull(amount);
-    Objects.requireNonNull(occurredAt);
+    occurredAt = TimestampPrecision.canonical(occurredAt);
     if (!identity.networkCode().equals(deployment.networkCode())
         || !identity.networkCode().equals(source.networkCode())
         || !identity.networkCode().equals(destination.networkCode())) {

@@ -1,0 +1,453 @@
+package com.tumipay.model.payin;
+
+import com.tumipay.model.exception.DomainRuleViolation;
+import com.tumipay.model.ledger.EntryKind;
+import com.tumipay.model.ledger.JournalEntry;
+import com.tumipay.model.ledger.LedgerInvariantViolation;
+import com.tumipay.model.time.TimestampPrecision;
+import com.tumipay.model.transfer.OnChainTransfer;
+import com.tumipay.model.transfer.TransferChange;
+import com.tumipay.model.transfer.TransferFacts;
+import com.tumipay.model.transfer.TransferIdentity;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+
+public final class PayIn {
+
+  private final PayInSnapshot snapshot;
+
+  private PayIn(PayInSnapshot snapshot) {
+    this.snapshot = Objects.requireNonNull(snapshot);
+  }
+
+  public static PayInChange create(UUID id, PayInTerms terms) {
+    var payIn =
+        new PayIn(
+            new PayInSnapshot(
+                id,
+                terms,
+                PayInState.CREATED,
+                Set.of(),
+                Optional.empty(),
+                Optional.empty(),
+                Optional.empty(),
+                1,
+                terms.createdAt()));
+    var transition =
+        new PayInTransition(
+            1,
+            Optional.empty(),
+            PayInState.CREATED,
+            Set.of(),
+            TransitionReason.CREATED,
+            terms.createdAt(),
+            FinancialEffect.NONE);
+    return new PayInChange(Optional.empty(), payIn, List.of(transition), Optional.empty());
+  }
+
+  public static PayIn restore(PayInSnapshot snapshot) {
+    return restore(snapshot, Optional.empty(), Optional.empty());
+  }
+
+  public static PayIn restore(
+      PayInSnapshot snapshot, Optional<JournalEntry> original, Optional<JournalEntry> reversal) {
+    Objects.requireNonNull(original);
+    Objects.requireNonNull(reversal);
+    var payIn = new PayIn(snapshot);
+    var reference = snapshot.settlement();
+    if (reference.isPresent() != original.isPresent()
+        || reference.flatMap(SettlementReference::reversalEntryId).isPresent()
+            != reversal.isPresent()) {
+      throw new LedgerInvariantViolation(
+          "Financial rehydration requires referenced journal evidence");
+    }
+    if (original.isPresent()) {
+      var entry = original.get();
+      payIn.requireSettlementTerms(entry, reference.orElseThrow().transfer());
+      if (!reference.orElseThrow().entryId().equals(entry.id())
+          || entry.recordedAt().isAfter(snapshot.changedAt())) {
+        throw new LedgerInvariantViolation("Snapshot does not match its original settlement");
+      }
+      if (reversal.isPresent()
+          && (!reversal.get().isExactReversalOf(entry)
+              || !reference.orElseThrow().reversalEntryId().equals(Optional.of(reversal.get().id()))
+              || reversal.get().recordedAt().isAfter(snapshot.changedAt()))) {
+        throw new LedgerInvariantViolation("Snapshot does not match its exact journal reversal");
+      }
+    }
+    return payIn;
+  }
+
+  public PayInChange attachAddress(DepositAddress address, Instant at) {
+    at = requireTime(at);
+    Objects.requireNonNull(address);
+    if (!address.payInId().equals(id())
+        || !address.address().networkCode().equals(terms().asset().deployment().networkCode())) {
+      throw new DomainRuleViolation("Address must belong to this pay-in and network");
+    }
+    if (snapshot.depositAddress().isPresent()) {
+      if (!snapshot.depositAddress().get().equals(address)) {
+        throw new DomainRuleViolation("Assigned deposit address is immutable");
+      }
+      return unchanged();
+    }
+    var path =
+        state() == PayInState.CREATED
+            ? List.of(isDue(at) ? PayInState.EXPIRED : PayInState.AWAITING_PAYMENT)
+            : List.<PayInState>of();
+    return changed(
+        Optional.of(address),
+        snapshot.candidate(),
+        snapshot.settlement(),
+        holdReasons(),
+        path,
+        isDue(at) ? TransitionReason.EXPIRED_WITHOUT_PAYMENT : TransitionReason.ADDRESS_ASSIGNED,
+        at,
+        Optional.empty());
+  }
+
+  public PayInChange observe(OnChainTransfer transfer, PaymentSafety safety, Instant at) {
+    at = requireTime(at);
+    requireOwnership(transfer.facts());
+    safety.requireScope(id(), transfer.facts().identity(), terms().asset().deployment().id());
+    if (transfer.hasConflictingFacts() || safety.status() == PaymentSafety.Status.CONFLICTED) {
+      return quarantine(HoldReason.CONFLICTING_TRANSFER_FACTS, transfer.facts().identity(), at);
+    }
+    if (transfer.isReorganized() || safety.status() == PaymentSafety.Status.REORGED) {
+      return unchanged();
+    }
+    var identity = transfer.facts().identity();
+    if (snapshot.candidate().isPresent() && !snapshot.candidate().get().equals(identity)) {
+      return quarantine(HoldReason.MULTIPLE_TRANSFERS, identity, at);
+    }
+    var anomaly = anomalyIn(transfer.facts());
+    if (anomaly.isPresent()) {
+      return quarantine(anomaly.get(), identity, at);
+    }
+    if (state() == PayInState.FAILED) {
+      return quarantine(HoldReason.PROCESSING_FAILED, identity, at);
+    }
+    if (state() == PayInState.ON_HOLD
+        || snapshot.settlement().isPresent()
+        || state() == PayInState.CONFIRMED) {
+      return unchanged();
+    }
+    boolean confirmed =
+        (safety.status() == PaymentSafety.Status.CLEAR
+                || safety.status() == PaymentSafety.Status.PENDING_OBSERVATIONS)
+            && transfer.isConfirmedBy(terms().asset().confirmationPolicy());
+    var target = confirmed ? PayInState.CONFIRMED : PayInState.DETECTED;
+    return changed(
+        snapshot.depositAddress(),
+        Optional.of(identity),
+        snapshot.settlement(),
+        Set.of(),
+        List.of(target),
+        confirmed ? TransitionReason.CONFIRMATIONS_REACHED : TransitionReason.TRANSFER_DETECTED,
+        at,
+        Optional.empty());
+  }
+
+  public PayInChange expire(Instant at) {
+    at = requireTime(at);
+    if (!isDue(at) || (state() != PayInState.CREATED && state() != PayInState.AWAITING_PAYMENT)) {
+      return unchanged();
+    }
+    return changed(
+        snapshot.depositAddress(),
+        Optional.empty(),
+        snapshot.settlement(),
+        Set.of(),
+        List.of(PayInState.EXPIRED),
+        TransitionReason.EXPIRED_WITHOUT_PAYMENT,
+        at,
+        Optional.empty());
+  }
+
+  public PayInChange failPermanently(Instant at) {
+    at = requireTime(at);
+    if (state() == PayInState.FAILED) {
+      return unchanged();
+    }
+    return changed(
+        snapshot.depositAddress(),
+        snapshot.candidate(),
+        snapshot.settlement(),
+        holdReasons(),
+        List.of(PayInState.FAILED),
+        TransitionReason.PROCESSING_FAILED,
+        at,
+        Optional.empty());
+  }
+
+  public PayInChange recordSettlement(
+      OnChainTransfer transfer, PaymentSafety safety, JournalEntry entry, Instant at) {
+    at = requireTime(at);
+    requireOwnership(transfer.facts());
+    safety.requireScope(id(), transfer.facts().identity(), terms().asset().deployment().id());
+    requireSettlementJournal(entry, transfer.facts());
+    if (snapshot.settlement().isPresent()) {
+      if (!snapshot.settlement().get().transfer().equals(transfer.facts().identity())) {
+        throw new DomainRuleViolation("Pay-in has a lifetime settlement for another transfer");
+      }
+      return unchanged();
+    }
+    if (state() != PayInState.CONFIRMED
+        || !snapshot.candidate().equals(Optional.of(transfer.facts().identity()))
+        || safety.status() != PaymentSafety.Status.CLEAR
+        || !transfer.isConfirmedBy(terms().asset().confirmationPolicy())
+        || anomalyIn(transfer.facts()).isPresent()) {
+      throw new DomainRuleViolation(
+          "Settlement requires a single confirmed eligible safe transfer");
+    }
+    if (!entry.recordedAt().equals(at)) {
+      throw new LedgerInvariantViolation("Settlement journal and transition must share their time");
+    }
+    var reference = new SettlementReference(entry.id(), entry.transfer(), Optional.empty());
+    return changed(
+        snapshot.depositAddress(),
+        snapshot.candidate(),
+        Optional.of(reference),
+        Set.of(),
+        List.of(PayInState.SETTLED),
+        TransitionReason.SETTLEMENT_POSTED,
+        at,
+        Optional.of(entry));
+  }
+
+  public PayInChange applyUncreditedReorganization(TransferChange change, Instant at) {
+    at = requireTime(at);
+    var transfer = change.after();
+    requireOwnership(transfer.facts());
+    if (!change.becameReorganized()) {
+      return transfer.hasConflictingFacts() && !change.before().hasConflictingFacts()
+          ? quarantine(HoldReason.CONFLICTING_TRANSFER_FACTS, transfer.facts().identity(), at)
+          : unchanged();
+    }
+    if (snapshot.settlement().isPresent()) {
+      if (snapshot.settlement().get().transfer().equals(transfer.facts().identity())) {
+        throw new DomainRuleViolation("Credited reorganization requires an exact journal reversal");
+      }
+      return unchanged();
+    }
+    if (state() == PayInState.FAILED
+        || (snapshot.candidate().isPresent()
+            && !snapshot.candidate().get().equals(transfer.facts().identity()))) {
+      return unchanged();
+    }
+    var path = new ArrayList<PayInState>();
+    path.add(PayInState.AWAITING_PAYMENT);
+    if (!holdReasons().isEmpty()) {
+      path.add(PayInState.ON_HOLD);
+    } else if (isDue(at)) {
+      path.add(PayInState.EXPIRED);
+    }
+    return changed(
+        snapshot.depositAddress(),
+        Optional.empty(),
+        Optional.empty(),
+        holdReasons(),
+        path,
+        TransitionReason.TRANSFER_REORGANIZED,
+        at,
+        Optional.empty());
+  }
+
+  public PayInChange recordReversal(
+      TransferChange change, JournalEntry original, JournalEntry reversal, Instant at) {
+    at = requireTime(at);
+    var facts = change.after().facts();
+    requireOwnership(facts);
+    requireSettlementJournal(original, facts);
+    var reference =
+        snapshot
+            .settlement()
+            .orElseThrow(() -> new DomainRuleViolation("Reversal requires a prior settlement"));
+    if (!change.after().isReorganized()
+        || !reference.entryId().equals(original.id())
+        || !reference.transfer().equals(facts.identity())
+        || !reversal.isExactReversalOf(original)) {
+      throw new LedgerInvariantViolation(
+          "Reversal requires the matching authoritative reorganization");
+    }
+    if (reference.reversalEntryId().isPresent()) {
+      return unchanged();
+    }
+    if (!reversal.recordedAt().equals(at)) {
+      throw new LedgerInvariantViolation("Reversal journal and transition must share their time");
+    }
+    var reasons = reasonsIncluding(HoldReason.REORGANIZED);
+    return changed(
+        snapshot.depositAddress(),
+        snapshot.candidate(),
+        Optional.of(reference.reversedBy(reversal.id())),
+        reasons,
+        List.of(PayInState.ON_HOLD),
+        TransitionReason.SETTLEMENT_REVERSED,
+        at,
+        Optional.of(reversal));
+  }
+
+  public UUID id() {
+    return snapshot.id();
+  }
+
+  public PayInTerms terms() {
+    return snapshot.terms();
+  }
+
+  public PayInState state() {
+    return snapshot.state();
+  }
+
+  public Set<HoldReason> holdReasons() {
+    return snapshot.holdReasons();
+  }
+
+  public long sequence() {
+    return snapshot.sequence();
+  }
+
+  public PayInSnapshot snapshot() {
+    return snapshot;
+  }
+
+  private PayInChange quarantine(HoldReason reason, TransferIdentity identity, Instant at) {
+    var reasons = reasonsIncluding(reason);
+    if (state() == PayInState.FAILED) {
+      reasons.add(HoldReason.PROCESSING_FAILED);
+    }
+    return changed(
+        snapshot.depositAddress(),
+        snapshot.candidate().or(() -> Optional.of(identity)),
+        snapshot.settlement(),
+        reasons,
+        state() == PayInState.ON_HOLD ? List.of() : List.of(PayInState.ON_HOLD),
+        TransitionReason.QUARANTINED,
+        at,
+        Optional.empty());
+  }
+
+  private EnumSet<HoldReason> reasonsIncluding(HoldReason reason) {
+    var reasons = EnumSet.noneOf(HoldReason.class);
+    reasons.addAll(holdReasons());
+    reasons.add(reason);
+    return reasons;
+  }
+
+  private Optional<HoldReason> anomalyIn(TransferFacts facts) {
+    if (!terms().asset().deployment().sameDenominationAs(facts.deployment())) {
+      return Optional.of(HoldReason.INVALID_ASSET_NETWORK);
+    }
+    if (facts.occurredAt().isBefore(terms().createdAt())) {
+      return Optional.of(HoldReason.BEFORE_CREATION);
+    }
+    if (!facts.occurredAt().isBefore(terms().expiresAt())) {
+      return Optional.of(HoldReason.LATE_PAYMENT);
+    }
+    int comparison = facts.amount().compareTo(terms().expectedAmount());
+    if (comparison != 0) {
+      return Optional.of(comparison < 0 ? HoldReason.UNDERPAYMENT : HoldReason.OVERPAYMENT);
+    }
+    return Optional.empty();
+  }
+
+  private void requireSettlementJournal(JournalEntry entry, TransferFacts facts) {
+    requireSettlementTerms(entry, facts.identity());
+    if (!entry.deployment().sameDenominationAs(facts.deployment())
+        || !entry.amount().equals(facts.amount())) {
+      throw new LedgerInvariantViolation("Settlement journal must exactly match transfer facts");
+    }
+  }
+
+  private void requireSettlementTerms(JournalEntry entry, TransferIdentity identity) {
+    if (entry.kind() != EntryKind.SETTLEMENT
+        || !entry.payInId().equals(id())
+        || !entry.transfer().equals(identity)
+        || !entry.merchantId().equals(terms().merchantId())
+        || !entry.deployment().sameDenominationAs(terms().asset().deployment())
+        || !entry.amount().equals(terms().expectedAmount())
+        || entry.recordedAt().isBefore(terms().createdAt())) {
+      throw new LedgerInvariantViolation(
+          "Settlement journal must exactly match order terms and transfer identity");
+    }
+  }
+
+  private void requireOwnership(TransferFacts facts) {
+    if (snapshot.depositAddress().isEmpty()
+        || !snapshot.depositAddress().get().address().equals(facts.destination())) {
+      throw new DomainRuleViolation("Transfer does not belong to the assigned deposit address");
+    }
+  }
+
+  private Instant requireTime(Instant at) {
+    var canonical = TimestampPrecision.canonical(at);
+    if (canonical.isBefore(snapshot.changedAt())) {
+      throw new DomainRuleViolation("Pay-in changes cannot predate its latest transition");
+    }
+    return canonical;
+  }
+
+  private boolean isDue(Instant at) {
+    return !at.isBefore(terms().expiresAt());
+  }
+
+  private PayInChange unchanged() {
+    return new PayInChange(Optional.of(snapshot), this, List.of(), Optional.empty());
+  }
+
+  private PayInChange changed(
+      Optional<DepositAddress> address,
+      Optional<TransferIdentity> candidate,
+      Optional<SettlementReference> settlement,
+      Set<HoldReason> reasons,
+      List<PayInState> path,
+      TransitionReason reason,
+      Instant at,
+      Optional<JournalEntry> journal) {
+    var transitions = new ArrayList<PayInTransition>();
+    var previous = state();
+    long sequence = sequence();
+    for (int index = 0; index < path.size(); index++) {
+      var next = path.get(index);
+      var effect =
+          journal.isEmpty() || index != path.size() - 1
+              ? FinancialEffect.NONE
+              : journal.get().kind() == EntryKind.SETTLEMENT
+                  ? FinancialEffect.SETTLEMENT
+                  : FinancialEffect.REVERSAL;
+      if (previous == next && effect == FinancialEffect.NONE) {
+        continue;
+      }
+      sequence = Math.incrementExact(sequence);
+      transitions.add(
+          new PayInTransition(
+              sequence,
+              Optional.of(previous),
+              next,
+              next == PayInState.ON_HOLD ? reasons : Set.of(),
+              reason,
+              at,
+              effect));
+      previous = next;
+    }
+    var updated =
+        new PayInSnapshot(
+            id(),
+            terms(),
+            previous,
+            reasons,
+            address,
+            candidate,
+            settlement,
+            sequence,
+            transitions.isEmpty() ? snapshot.changedAt() : at);
+    return new PayInChange(Optional.of(snapshot), new PayIn(updated), transitions, journal);
+  }
+}

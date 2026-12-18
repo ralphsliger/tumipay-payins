@@ -2,6 +2,7 @@ package com.tumipay.model.transfer;
 
 import com.tumipay.model.asset.ConfirmationPolicy;
 import com.tumipay.model.exception.DomainRuleViolation;
+import com.tumipay.model.time.TimestampPrecision;
 import java.time.Instant;
 import java.util.Objects;
 
@@ -27,12 +28,14 @@ public final class OnChainTransfer {
   }
 
   public static OnChainTransfer detected(TransferFacts facts, int confirmations, Instant eventAt) {
+    eventAt = TimestampPrecision.canonical(eventAt);
     validateObservation(facts, confirmations, eventAt);
     return new OnChainTransfer(facts, confirmations, eventAt, false, false);
   }
 
   public OnChainTransfer updateConfirmations(
       TransferFacts observedFacts, int observedConfirmations, Instant eventAt) {
+    eventAt = TimestampPrecision.canonical(eventAt);
     validateObservation(observedFacts, observedConfirmations, eventAt);
     requireSameIdentity(observedFacts);
     if (!facts.matches(observedFacts)) {
@@ -52,6 +55,7 @@ public final class OnChainTransfer {
   }
 
   public OnChainTransfer reorganize(TransferFacts observedFacts, Instant eventAt) {
+    eventAt = TimestampPrecision.canonical(eventAt);
     validateObservation(observedFacts, 0, eventAt);
     requireSameIdentity(observedFacts);
     if (!facts.matches(observedFacts)) {
