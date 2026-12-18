@@ -7,8 +7,68 @@ import com.tumipay.model.asset.ConfirmationPolicy;
 import com.tumipay.model.exception.DomainRuleViolation;
 import com.tumipay.model.fixture.OnChainTransferFixture;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class OnChainTransferTest {
+
+  @ParameterizedTest
+  @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+  void shouldRestoreCanonicalFlagsWithoutInventingObservations(
+      boolean reorganized, boolean conflicting) {
+    var restored =
+        OnChainTransfer.restore(
+            OnChainTransferFixture.facts(),
+            12,
+            OnChainTransferFixture.EVENT_AT.plusNanos(999),
+            reorganized,
+            conflicting);
+
+    assertThat(restored.isReorganized()).isEqualTo(reorganized);
+    assertThat(restored.hasConflictingFacts()).isEqualTo(conflicting);
+    assertThat(restored.confirmations()).isEqualTo(12);
+    assertThat(restored.lastEventAt()).isEqualTo(OnChainTransferFixture.EVENT_AT);
+    assertThat(restored.isConfirmedBy(new ConfirmationPolicy("ETHEREUM", 12)))
+        .isEqualTo(!reorganized && !conflicting);
+    assertThat(new TransferChange(restored, restored).becameReorganized()).isFalse();
+  }
+
+  @Test
+  void shouldRestoreTerminalConflictedStateAndPreserveMonotonicChangeRules() {
+    var original = OnChainTransferFixture.transfer(12);
+    var restored =
+        OnChainTransfer.restore(original.facts(), 12, original.lastEventAt(), true, true);
+
+    assertThat(new TransferChange(original, restored).becameReorganized()).isTrue();
+    assertThat(
+            restored.updateConfirmations(
+                restored.facts(), 1000, original.lastEventAt().plusSeconds(1)))
+        .isSameAs(restored);
+    assertThatThrownBy(() -> new TransferChange(restored, original))
+        .isInstanceOf(DomainRuleViolation.class);
+  }
+
+  @Test
+  void shouldRejectInvalidRestoredObservationValues() {
+    assertThatThrownBy(
+            () ->
+                OnChainTransfer.restore(
+                    OnChainTransferFixture.facts(),
+                    -1,
+                    OnChainTransferFixture.EVENT_AT,
+                    true,
+                    false))
+        .isInstanceOf(DomainRuleViolation.class);
+    assertThatThrownBy(
+            () ->
+                OnChainTransfer.restore(
+                    OnChainTransferFixture.facts(),
+                    1,
+                    OnChainTransferFixture.OCCURRED_AT.minusNanos(1),
+                    true,
+                    false))
+        .isInstanceOf(DomainRuleViolation.class);
+  }
 
   @Test
   void shouldConfirmOnlyAtItsOwnNetworkThreshold() {

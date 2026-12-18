@@ -1,7 +1,7 @@
 # TumiPay stablecoin pay-ins
 Technical assessment for a stablecoin payment orchestrator that receives custody observations and recognizes merchant credit through a double-entry ledger.
 
-**Status:** the generated Java 21 foundation includes MVC, PostgreSQL/Flyway registry persistence, health checks and automated quality gates. Pay-in orchestration, event processing, ledger settlement and merchant delivery are specified but not yet implemented. This is not a completed payment service.
+**Status:** the generated Java 21 foundation and pure domain are implemented and tested: immutable money/transfer/pay-in/journal models, explicit lifecycle and reorganization rules, exact balance arithmetic and domain ports. Business HTTP orchestration, durable financial processing and merchant delivery remain unimplemented. This is not a completed payment service.
 ## Scope and technology
 The foundation uses Java 21, Spring Boot 3.5.16/MVC, Bancolombia Clean Architecture scaffold 3.27.0, checksum-pinned Gradle Wrapper 8.14.3, PostgreSQL 17.12 and Flyway. Domain modules remain independent of HTTP, persistence and Spring. Runtime/test library versions are BOM-managed and Gradle dependency-locked.
 
@@ -12,7 +12,7 @@ Prerequisites: JDK 21, Node.js 22.20 or newer, and a running Docker-compatible r
 Run `./gradlew clean build integrationTest validateStructure spotlessCheck jacocoMergedReport`.
 This compiles the modules and executes unit, standalone HTTP, architecture, Checkstyle and real PostgreSQL Testcontainers tests. `./gradlew spotlessApply` applies the pinned Java formatter.
 
-Run `npm ci --ignore-scripts` and `npm run lint:api` for the pinned contract validator. Merged coverage is generated under `build/reports/jacoco/jacocoMergedReport/`; coverage is foundation evidence, not proof of financial correctness.
+Run `npm ci --ignore-scripts` and `npm run lint:api` for the pinned contract validator. Merged coverage is generated under `build/reports/jacoco/jacocoMergedReport/`; it covers implemented code, not distributed financial correctness.
 ## Run the foundation locally
 Copy `.env.example` to `.env` and set distinct nonempty runtime and migration passwords locally. Do not commit credentials. Build with `./gradlew :app-service:bootJar`, then run `docker compose up --build -d`.
 
@@ -30,7 +30,7 @@ The [OpenAPI 3 contract](api/openapi.yaml) defines these planned endpoints and t
 - `POST /api/v1/custody/events`: authenticated durable event acceptance, not settlement acknowledgment.
 
 JSON uses snake_case. Monetary amounts are integer strings in minor units with explicit precision. Success uses `response_code: "000"`, `response_message: "Successful operation"` and a variable `payload`.
-## Planned financial and recovery model
+## Financial rules and planned recovery
 - Commit the order before requesting its address. Custody calls run outside database transactions and reuse a stable request identity for recovery.
 - Identify EVM transfers by network, transaction hash and log index, independently of provider event IDs.
 - Separate detection, confirmation and settlement. Configured confirmation counts express risk policy, not irreversible blockchain finality.
@@ -40,7 +40,7 @@ JSON uses snake_case. Monetary amounts are integer strings in minor units with e
 - Serialize state changes, expiration and accounting with safety guards and the order row; already accepted reorg/conflict facts block eligibility even before worker processing. Commit state, history, ledger and outbox effects atomically.
 - Deliver notifications at least once through bounded, leased outbox workers with fencing, finite retries and stable notification IDs.
 
-Payment timing uses immutable transfer `occurred_at`, not notification arrival time. Delayed on-time observations remain eligible only when identity, quarantine and prior-settlement guards permit them.
+Payment timing uses immutable transfer `occurred_at`, not notification arrival time. Domain timestamps are truncated to UTC microseconds before comparison and persistence; authenticated raw receipt bytes remain unchanged. Delayed on-time observations remain eligible only when identity, quarantine and prior-settlement guards permit them.
 ## Security
 Planned custody and merchant webhooks use HMAC-SHA256 over exact request bytes with external secrets. Merchant destinations require allowlisted HTTPS and connection-level SSRF/DNS-rebinding protection. No payer data or secrets belong in logs or error responses. Merchant UUIDs are not authorization; use a private evaluation environment.
 ## Error codes
@@ -50,6 +50,6 @@ Planned custody and merchant webhooks use HMAC-SHA256 over exact request bytes w
 - `109` temporary custody failure; `110` permanent custody failure; `111` storage unavailable.
 - `112` resource not found; `113` request too large; `114` internal error.
 
-The OpenAPI contract specifies endpoint-specific statuses and retry behavior. Foundation tests do not verify settlement, reorganization accounting or concurrency invariants; those features remain pending. Never send real funds to simulator addresses.
+The OpenAPI contract specifies endpoint-specific statuses and retry behavior. Domain tests verify in-memory financial rules; database-enforced accounting, durable safety, API flows and financial concurrency remain pending. Never send real funds to simulator addresses.
 
 Contract lint retains two justified advisories: localhost is the private evaluation endpoint, and no license is declared because the owner has not selected one.

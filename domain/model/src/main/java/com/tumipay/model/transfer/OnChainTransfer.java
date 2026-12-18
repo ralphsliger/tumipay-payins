@@ -33,6 +33,17 @@ public final class OnChainTransfer {
     return new OnChainTransfer(facts, confirmations, eventAt, false, false);
   }
 
+  public static OnChainTransfer restore(
+      TransferFacts facts,
+      int confirmations,
+      Instant lastEventAt,
+      boolean reorganized,
+      boolean conflicting) {
+    lastEventAt = TimestampPrecision.canonical(lastEventAt);
+    validateObservation(facts, confirmations, lastEventAt);
+    return new OnChainTransfer(facts, confirmations, lastEventAt, reorganized, conflicting);
+  }
+
   public OnChainTransfer updateConfirmations(
       TransferFacts observedFacts, int observedConfirmations, Instant eventAt) {
     eventAt = TimestampPrecision.canonical(eventAt);
