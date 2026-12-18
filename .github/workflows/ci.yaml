@@ -1,0 +1,53 @@
+name: Continuous integration
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      REDOCLY_TELEMETRY: "off"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "24.14.0"
+          cache: npm
+      - name: Validate public artifact organization
+        run: |
+          python3 - <<'PY'
+          import subprocess
+          paths = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
+          markdown = [p for p in paths if p.lower().endswith((".md", ".markdown", ".mdx", ".mdown"))]
+          assert markdown == ["README.md"], markdown
+          PY
+      - name: Install pinned contract tooling without lifecycle scripts
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Validate API contract
+        run: npm run lint:api
+      - name: Compile and execute all quality gates
+        run: ./gradlew --no-daemon clean build integrationTest validateStructure spotlessCheck jacocoMergedReport --console plain
+      - name: Retain test, static-analysis and coverage evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: verification-reports
+          if-no-files-found: warn
+          retention-days: 7
+          path: |
+            applications/app-service/build/test-results/**/*.xml
+            infrastructure/**/build/test-results/**/*.xml
+            **/build/reports/checkstyle/*.xml
+            build/reports/jacoco/jacocoMergedReport/
