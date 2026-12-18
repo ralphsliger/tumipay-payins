@@ -44,3 +44,12 @@ logging:
   structured:
     format:
       console: logstash
+tumipay:
+  pay-ins:
+    default-expiration-minutes: 30
+    webhook-allowed-hosts: ${WEBHOOK_ALLOWED_HOSTS}
+    custody-mode: ${CUSTODY_SIMULATOR_MODE:SUCCESS}
+    recovery-batch-size: 20
+    recovery-interval: 5s
+    allocation-attempts: 8
+    allocation-lease: 30s

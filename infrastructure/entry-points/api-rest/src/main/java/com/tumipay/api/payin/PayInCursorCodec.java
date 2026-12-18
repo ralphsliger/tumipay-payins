@@ -1,0 +1,78 @@
+package com.tumipay.api.payin;
+
+import com.tumipay.model.creation.CreationProblem;
+import com.tumipay.model.payin.query.HistoryPage;
+import com.tumipay.model.payin.query.TransferPage;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
+import java.util.Base64;
+import java.util.Optional;
+import java.util.UUID;
+
+public final class PayInCursorCodec {
+  private PayInCursorCodec() {}
+
+  public static String encode(HistoryPage.Cursor cursor) {
+    return encode("h1|" + cursor.payInId() + "|" + cursor.sequence());
+  }
+
+  public static String encode(TransferPage.Cursor cursor) {
+    return encode("t1|" + cursor.payInId() + "|" + cursor.recordedAt() + "|" + cursor.transferId());
+  }
+
+  public static Optional<HistoryPage.Cursor> history(String value, UUID parent) {
+    if (value == null) {
+      return Optional.empty();
+    }
+    String[] parts = decode(value, "h1", parent, 3);
+    if (!parts[2].matches("[1-9][0-9]{0,18}")) {
+      throw CreationProblem.invalid("cursor");
+    }
+    try {
+      long sequence = Long.parseLong(parts[2]);
+      return Optional.of(new HistoryPage.Cursor(parent, sequence));
+    } catch (NumberFormatException exception) {
+      throw CreationProblem.invalid("cursor");
+    }
+  }
+
+  public static Optional<TransferPage.Cursor> transfers(String value, UUID parent) {
+    if (value == null) {
+      return Optional.empty();
+    }
+    String[] parts = decode(value, "t1", parent, 4);
+    try {
+      return Optional.of(
+          new TransferPage.Cursor(
+              parent, Instant.parse(parts[2]), PayInRequestValues.identifier(parts[3], "cursor")));
+    } catch (IllegalArgumentException | DateTimeParseException exception) {
+      throw CreationProblem.invalid("cursor");
+    }
+  }
+
+  private static String encode(String value) {
+    return Base64.getUrlEncoder()
+        .withoutPadding()
+        .encodeToString(value.getBytes(StandardCharsets.UTF_8));
+  }
+
+  private static String[] decode(String value, String endpoint, UUID parent, int count) {
+    if (value.length() > 512 || !value.matches("[A-Za-z0-9_-]+")) {
+      throw CreationProblem.invalid("cursor");
+    }
+    try {
+      String decoded = new String(Base64.getUrlDecoder().decode(value), StandardCharsets.UTF_8);
+      String[] parts = decoded.split("\\|", -1);
+      if (!encode(decoded).equals(value) || parts.length != count) {
+        throw CreationProblem.invalid("cursor");
+      }
+      if (!parts[0].equals(endpoint) || !parts[1].equals(parent.toString())) {
+        throw CreationProblem.invalid("cursor");
+      }
+      return parts;
+    } catch (IllegalArgumentException exception) {
+      throw CreationProblem.invalid("cursor");
+    }
+  }
+}
