@@ -28,8 +28,8 @@ class MerchantBalanceTest {
 
   @Test
   void differingNetworkDenominationsAreRescaledExactlyWithoutConversion() {
-    DenominatedBalance sixDecimals = net(6, "100000000");
-    DenominatedBalance eighteenDecimals = net(18, "2000000000000000000");
+    BalanceByPrecision sixDecimals = net(6, "100000000");
+    BalanceByPrecision eighteenDecimals = net(18, "2000000000000000000");
     MerchantBalance balance =
         MerchantBalance.aggregate(
             JournalEntryFixture.MERCHANT_ID, "USDC", 18, List.of(sixDecimals, eighteenDecimals));
@@ -38,6 +38,33 @@ class MerchantBalanceTest {
     assertThat(balance.decimals()).isEqualTo(18);
     assertThat(balance.merchantId()).isEqualTo(JournalEntryFixture.MERCHANT_ID);
     assertThat(balance.assetCode()).isEqualTo("USDC");
+  }
+
+  @Test
+  void configuredPrecisionAboveEveryPostingPreservesSmallestUnitsExactly() {
+    MerchantBalance balance =
+        MerchantBalance.aggregate(
+            JournalEntryFixture.MERCHANT_ID, "USDC", 77, List.of(net(0, "1"), net(6, "1")));
+
+    BigInteger wholeUnit = BigInteger.TEN.pow(77);
+    BigInteger millionthUnit = BigInteger.TEN.pow(71);
+    assertThat(balance.decimals()).isEqualTo(77);
+    assertThat(balance.units()).isEqualTo(wholeUnit.add(millionthUnit));
+  }
+
+  @Test
+  void precisionGroupOrderDoesNotChangeTheExactBalance() {
+    BalanceByPrecision sixDecimals = net(6, "123456789");
+    BalanceByPrecision eighteenDecimals = net(18, "1");
+    MerchantBalance forward =
+        MerchantBalance.aggregate(
+            JournalEntryFixture.MERCHANT_ID, "USDC", 6, List.of(sixDecimals, eighteenDecimals));
+    MerchantBalance reversed =
+        MerchantBalance.aggregate(
+            JournalEntryFixture.MERCHANT_ID, "USDC", 6, List.of(eighteenDecimals, sixDecimals));
+
+    assertThat(forward).isEqualTo(reversed);
+    assertThat(forward.units()).isEqualTo(new BigInteger("123456789000000000001"));
   }
 
   @Test
@@ -59,7 +86,7 @@ class MerchantBalanceTest {
             "USDC",
             6,
             List.of(
-                new DenominatedBalance(
+                new BalanceByPrecision(
                     JournalEntryFixture.MERCHANT_ID, "USDC", 6, largerThanTransfer)));
 
     assertThat(balance.units()).isEqualTo(largerThanTransfer);
@@ -86,7 +113,7 @@ class MerchantBalanceTest {
             JournalEntryFixture.MERCHANT_ID,
             "USDC",
             6,
-            List.of(new DenominatedBalance(JournalEntryFixture.MERCHANT_ID, "USDC", 6, net)));
+            List.of(new BalanceByPrecision(JournalEntryFixture.MERCHANT_ID, "USDC", 6, net)));
 
     assertThat(balance.units()).isZero();
     assertThat(original.postings()).isEqualTo(JournalEntryFixture.postings());
@@ -94,7 +121,7 @@ class MerchantBalanceTest {
 
   @Test
   void allSeventyEightPrecisionGroupsRemainExactAndBounded() {
-    List<DenominatedBalance> groups =
+    List<BalanceByPrecision> groups =
         IntStream.rangeClosed(0, 77).mapToObj(decimals -> net(decimals, "1")).toList();
     MerchantBalance balance =
         MerchantBalance.aggregate(JournalEntryFixture.MERCHANT_ID, "USDC", 6, groups);
@@ -122,12 +149,12 @@ class MerchantBalanceTest {
 
   @Test
   void anotherMerchantOrAssetCannotEnterBalance() {
-    DenominatedBalance foreignMerchant =
-        new DenominatedBalance(
+    BalanceByPrecision foreignMerchant =
+        new BalanceByPrecision(
             UUID.fromString("77777777-7777-4777-8777-777777777777"), "USDC", 6, BigInteger.ONE);
-    DenominatedBalance foreignAsset =
-        new DenominatedBalance(JournalEntryFixture.MERCHANT_ID, "USDT", 6, BigInteger.ONE);
-    for (DenominatedBalance foreign : List.of(foreignMerchant, foreignAsset)) {
+    BalanceByPrecision foreignAsset =
+        new BalanceByPrecision(JournalEntryFixture.MERCHANT_ID, "USDT", 6, BigInteger.ONE);
+    for (BalanceByPrecision foreign : List.of(foreignMerchant, foreignAsset)) {
       assertThatThrownBy(
               () ->
                   MerchantBalance.aggregate(
@@ -141,7 +168,7 @@ class MerchantBalanceTest {
   void malformedDenominationIsRejected(String asset, int decimals) {
     assertThatThrownBy(
             () ->
-                new DenominatedBalance(
+                new BalanceByPrecision(
                     JournalEntryFixture.MERCHANT_ID, asset, decimals, BigInteger.ZERO))
         .isInstanceOf(LedgerInvariantViolation.class);
     assertThatThrownBy(
@@ -165,7 +192,7 @@ class MerchantBalanceTest {
   void negativeLiabilityEvidenceIsRejectedRatherThanHiddenOrClamped() {
     assertThatThrownBy(
             () ->
-                new DenominatedBalance(
+                new BalanceByPrecision(
                     JournalEntryFixture.MERCHANT_ID, "USDC", 6, BigInteger.ONE.negate()))
         .isInstanceOf(LedgerInvariantViolation.class);
     assertThatThrownBy(
@@ -175,8 +202,8 @@ class MerchantBalanceTest {
         .isInstanceOf(LedgerInvariantViolation.class);
   }
 
-  private static DenominatedBalance net(int decimals, String units) {
-    return new DenominatedBalance(
+  private static BalanceByPrecision net(int decimals, String units) {
+    return new BalanceByPrecision(
         JournalEntryFixture.MERCHANT_ID, "USDC", decimals, new BigInteger(units));
   }
 }

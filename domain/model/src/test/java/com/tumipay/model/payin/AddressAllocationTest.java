@@ -9,12 +9,9 @@ import org.junit.jupiter.api.Test;
 class AddressAllocationTest {
 
   @Test
-  void allocationHasExplicitSuccessRetryableAndPermanentOutcomes() {
-    AddressAllocation success = new AddressAllocation.Allocated(PayInFixture.address());
-    assertThat(success).isInstanceOf(AddressAllocation.Allocated.class);
-    assertThat(((AddressAllocation.Allocated) success).address()).isEqualTo(PayInFixture.address());
-    assertThat(new AddressAllocation.RetryableFailure())
-        .isNotEqualTo(new AddressAllocation.PermanentFailure());
+  void allocatedOutcomeRequiresAndPreservesItsDepositAddress() {
+    AddressAllocation.Allocated success = new AddressAllocation.Allocated(PayInFixture.address());
+    assertThat(success.address()).isEqualTo(PayInFixture.address());
     assertThatThrownBy(() -> new AddressAllocation.Allocated(null))
         .isInstanceOf(NullPointerException.class);
   }

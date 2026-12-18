@@ -11,6 +11,7 @@ import com.tumipay.model.fixture.PayInFixture;
 import com.tumipay.model.ledger.JournalEntry;
 import com.tumipay.model.ledger.LedgerInvariantViolation;
 import com.tumipay.model.transfer.OnChainTransfer;
+import com.tumipay.model.transfer.TransferIdentity;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -23,6 +24,71 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class PayInSnapshotTest {
+
+  @Test
+  void restoredAddressMustBelongToThePayment() {
+    DepositAddress foreignAddress =
+        new DepositAddress(
+            UUID.fromString("77777777-7777-4777-8777-777777777777"),
+            "SIMULATED_CUSTODY",
+            OnChainTransferFixture.destination());
+
+    assertThatThrownBy(
+            () ->
+                new PayInSnapshot(
+                    JournalEntryFixture.PAY_IN_ID,
+                    PayInFixture.terms(),
+                    PayInState.AWAITING_PAYMENT,
+                    Set.of(),
+                    Optional.of(foreignAddress),
+                    Optional.empty(),
+                    Optional.empty(),
+                    2,
+                    PayInFixture.PROCESSED_AT))
+        .isInstanceOf(DomainRuleViolation.class)
+        .hasMessage("Deposit address does not belong to the payment");
+  }
+
+  @Test
+  void restoredCandidateMustBelongToTheAssignedNetwork() {
+    TransferIdentity foreignCandidate = TransferIdentity.evm("POLYGON", "0x" + "a".repeat(64), 0);
+
+    assertThatThrownBy(
+            () ->
+                new PayInSnapshot(
+                    JournalEntryFixture.PAY_IN_ID,
+                    PayInFixture.terms(),
+                    PayInState.DETECTED,
+                    Set.of(),
+                    Optional.of(PayInFixture.address()),
+                    Optional.of(foreignCandidate),
+                    Optional.empty(),
+                    3,
+                    PayInFixture.PROCESSED_AT))
+        .isInstanceOf(DomainRuleViolation.class)
+        .hasMessage("Candidate requires the assigned payment network/address");
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = PayInState.class,
+      names = {"CREATED", "AWAITING_PAYMENT", "EXPIRED"})
+  void unpaidSnapshotCannotRetainAnActiveCandidate(PayInState state) {
+    assertThatThrownBy(
+            () ->
+                new PayInSnapshot(
+                    JournalEntryFixture.PAY_IN_ID,
+                    PayInFixture.terms(),
+                    state,
+                    Set.of(),
+                    Optional.of(PayInFixture.address()),
+                    Optional.of(OnChainTransferFixture.identity()),
+                    Optional.empty(),
+                    3,
+                    PayInFixture.PROCESSED_AT))
+        .isInstanceOf(DomainRuleViolation.class)
+        .hasMessage("Unpaid state cannot retain an active candidate");
+  }
 
   @ParameterizedTest
   @CsvSource({"0,false", "1,true", "1440,true", "1441,false"})

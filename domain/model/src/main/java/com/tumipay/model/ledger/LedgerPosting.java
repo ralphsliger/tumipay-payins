@@ -14,4 +14,11 @@ public record LedgerPosting(LedgerAccount account, PostingSide side, MinorUnits 
   public LedgerPosting opposite() {
     return new LedgerPosting(account, side.opposite(), amount);
   }
+
+  public boolean isInverseOf(LedgerPosting original) {
+    return original != null
+        && account.sameAccountAs(original.account)
+        && side == original.side.opposite()
+        && amount.equals(original.amount);
+  }
 }

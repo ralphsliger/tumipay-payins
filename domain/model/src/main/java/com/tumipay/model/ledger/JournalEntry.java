@@ -59,16 +59,17 @@ public final class JournalEntry {
         recordedAt);
   }
 
-  public JournalEntry reverse(UUID reversalId, Instant at) {
-    return reversal(reversalId, this, postings.stream().map(LedgerPosting::opposite).toList(), at);
+  public JournalEntry reverse(UUID reversalId, Instant recordedAt) {
+    return reversal(
+        reversalId, this, postings.stream().map(LedgerPosting::opposite).toList(), recordedAt);
   }
 
   public static JournalEntry reversal(
-      UUID id, JournalEntry original, List<LedgerPosting> inversePostings, Instant at) {
+      UUID id, JournalEntry original, List<LedgerPosting> inversePostings, Instant recordedAt) {
     Objects.requireNonNull(original);
     if (original.kind != EntryKind.SETTLEMENT
         || original.id.equals(id)
-        || at.isBefore(original.recordedAt)) {
+        || recordedAt.isBefore(original.recordedAt)) {
       throw new LedgerInvariantViolation("Reversal must reference an earlier distinct settlement");
     }
     JournalEntry reversal =
@@ -80,7 +81,7 @@ public final class JournalEntry {
             original.amount,
             inversePostings,
             Optional.of(original.id),
-            at);
+            recordedAt);
     if (!reversal.isExactReversalOf(original)) {
       throw new LedgerInvariantViolation("Reversal must exactly invert its original postings");
     }
@@ -97,17 +98,12 @@ public final class JournalEntry {
         || !amount.equals(original.amount)) {
       return false;
     }
-    return postings.stream()
-        .allMatch(
-            posting ->
-                original.postings.stream()
-                        .filter(
-                            source ->
-                                source.account().sameAccountAs(posting.account())
-                                    && source.side().opposite() == posting.side()
-                                    && source.amount().equals(posting.amount()))
-                        .count()
-                    == 1);
+    for (LedgerPosting posting : postings) {
+      if (original.postings.stream().noneMatch(posting::isInverseOf)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   public UUID merchantId() {
@@ -156,17 +152,22 @@ public final class JournalEntry {
     return recordedAt;
   }
 
-  private void validatePostings(List<LedgerPosting> lines) {
-    if (lines == null || lines.size() != 2) {
+  private void validatePostings(List<LedgerPosting> postings) {
+    if (postings == null || postings.size() != 2) {
       throw new LedgerInvariantViolation("Journal requires exactly two postings");
     }
-    for (LedgerPosting line : lines) {
-      if (line == null) {
+    for (LedgerPosting posting : postings) {
+      if (posting == null) {
         throw new LedgerInvariantViolation("Posting cannot be null");
       }
     }
-    LedgerPosting first = lines.get(0);
-    LedgerPosting second = lines.get(1);
+    LedgerPosting first = postings.getFirst();
+    LedgerPosting second = postings.getLast();
+    requireBalancedPostings(first, second);
+    requireAccountingDirections(first, second);
+  }
+
+  private void requireBalancedPostings(LedgerPosting first, LedgerPosting second) {
     if (first.side() == second.side()
         || first.account().id().equals(second.account().id())
         || !first.account().deployment().sameDenominationAs(second.account().deployment())
@@ -175,6 +176,9 @@ public final class JournalEntry {
         || !amount.equals(second.amount())) {
       throw new LedgerInvariantViolation("Postings must balance exactly within one deployment");
     }
+  }
+
+  private void requireAccountingDirections(LedgerPosting first, LedgerPosting second) {
     LedgerPosting debit = first.side() == PostingSide.DEBIT ? first : second;
     LedgerPosting credit = first.side() == PostingSide.CREDIT ? first : second;
     AccountType expectedDebit =

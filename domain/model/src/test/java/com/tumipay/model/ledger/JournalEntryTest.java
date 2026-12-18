@@ -26,15 +26,33 @@ class JournalEntryTest {
     assertThat(entry.postings()).hasSize(2);
     BigInteger debits =
         entry.postings().stream()
-            .filter(p -> p.side() == PostingSide.DEBIT)
-            .map(p -> p.amount().value())
+            .filter(posting -> posting.side() == PostingSide.DEBIT)
+            .map(posting -> posting.amount().value())
             .reduce(BigInteger.ZERO, BigInteger::add);
     BigInteger credits =
         entry.postings().stream()
-            .filter(p -> p.side() == PostingSide.CREDIT)
-            .map(p -> p.amount().value())
+            .filter(posting -> posting.side() == PostingSide.CREDIT)
+            .map(posting -> posting.amount().value())
             .reduce(BigInteger.ZERO, BigInteger::add);
     assertThat(debits).isEqualTo(new BigInteger("100000000")).isEqualTo(credits);
+  }
+
+  @Test
+  void inversePostingRequiresTheSameAccountAmountAndOppositeSide() {
+    LedgerPosting original = JournalEntryFixture.postings().getFirst();
+    LedgerPosting inverse = original.opposite();
+
+    assertThat(inverse.isInverseOf(original)).isTrue();
+    assertThat(original.isInverseOf(original)).isFalse();
+    assertThat(inverse.isInverseOf(null)).isFalse();
+    assertThat(
+            new LedgerPosting(original.account(), inverse.side(), MinorUnits.parse("1"))
+                .isInverseOf(original))
+        .isFalse();
+    assertThat(
+            new LedgerPosting(JournalEntryFixture.liability(), inverse.side(), original.amount())
+                .isInverseOf(original))
+        .isFalse();
   }
 
   @Test

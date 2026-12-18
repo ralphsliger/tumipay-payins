@@ -17,6 +17,9 @@ public record PayInTerms(
     Instant createdAt,
     Instant expiresAt) {
 
+  private static final Duration MIN_LIFETIME = Duration.ofMinutes(1);
+  private static final Duration MAX_LIFETIME = Duration.ofDays(1);
+
   public PayInTerms {
     Objects.requireNonNull(merchantId);
     Objects.requireNonNull(asset);
@@ -27,8 +30,7 @@ public record PayInTerms(
       throw new DomainRuleViolation("Client order identifier must be present and bounded");
     }
     Duration lifetime = Duration.between(createdAt, expiresAt);
-    if (lifetime.compareTo(Duration.ofMinutes(1)) < 0
-        || lifetime.compareTo(Duration.ofDays(1)) > 0) {
+    if (lifetime.compareTo(MIN_LIFETIME) < 0 || lifetime.compareTo(MAX_LIFETIME) > 0) {
       throw new DomainRuleViolation("Order lifetime must be between one minute and one day");
     }
     asset.deployment().requireAllowedAmount(expectedAmount);

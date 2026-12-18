@@ -22,10 +22,11 @@ public record PaymentSafety(
     Objects.requireNonNull(status);
   }
 
-  public void requireScope(UUID orderId, TransferIdentity identity, UUID deployment) {
-    if (!payInId.equals(orderId)
-        || !transfer.equals(identity)
-        || !deploymentId.equals(deployment)) {
+  public void requireScope(
+      UUID expectedPayInId, TransferIdentity expectedTransfer, UUID expectedDeploymentId) {
+    if (!payInId.equals(expectedPayInId)
+        || !transfer.equals(expectedTransfer)
+        || !deploymentId.equals(expectedDeploymentId)) {
       throw new DomainRuleViolation("Safety evidence belongs to another payment scope");
     }
   }

@@ -17,7 +17,6 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.junit.jupiter.params.provider.EnumSource;
 
 class PayInLifecycleTest {
 
@@ -334,15 +333,15 @@ class PayInLifecycleTest {
         .contains(HoldReason.PROCESSING_FAILED);
   }
 
-  @ParameterizedTest
-  @EnumSource(
-      value = PaymentSafety.Status.class,
-      names = {"REORGED"})
-  void terminalSafetyNeverConfirmsAnUnfoldedReorg(PaymentSafety.Status status) {
+  @Test
+  void terminalSafetyNeverConfirmsAnUnfoldedReorg() {
     OnChainTransfer transfer = OnChainTransferFixture.transfer(12);
     PayInChange result =
         PayInFixture.awaiting()
-            .observe(transfer, PayInFixture.safety(transfer, status), PayInFixture.PROCESSED_AT);
+            .observe(
+                transfer,
+                PayInFixture.safety(transfer, PaymentSafety.Status.REORGED),
+                PayInFixture.PROCESSED_AT);
 
     assertThat(result.payIn().state()).isEqualTo(PayInState.AWAITING_PAYMENT);
     assertThat(result.transitions()).isEmpty();

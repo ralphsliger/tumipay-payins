@@ -84,8 +84,8 @@ public final class PayIn {
     return payIn;
   }
 
-  public PayInChange attachAddress(DepositAddress address, Instant at) {
-    at = requireTime(at);
+  public PayInChange attachAddress(DepositAddress address, Instant processedAt) {
+    processedAt = requireTime(processedAt);
     Objects.requireNonNull(address);
     if (!address.payInId().equals(id())
         || !address.address().networkCode().equals(terms().asset().deployment().networkCode())) {
@@ -99,7 +99,7 @@ public final class PayIn {
     }
     List<PayInState> path =
         state() == PayInState.CREATED
-            ? List.of(isDue(at) ? PayInState.EXPIRED : PayInState.AWAITING_PAYMENT)
+            ? List.of(isDue(processedAt) ? PayInState.EXPIRED : PayInState.AWAITING_PAYMENT)
             : List.<PayInState>of();
     return changed(
         Optional.of(address),
@@ -107,56 +107,59 @@ public final class PayIn {
         snapshot.settlement(),
         holdReasons(),
         path,
-        isDue(at) ? TransitionReason.EXPIRED_WITHOUT_PAYMENT : TransitionReason.ADDRESS_ASSIGNED,
-        at,
+        isDue(processedAt)
+            ? TransitionReason.EXPIRED_WITHOUT_PAYMENT
+            : TransitionReason.ADDRESS_ASSIGNED,
+        processedAt,
         Optional.empty());
   }
 
-  public PayInChange observe(OnChainTransfer transfer, PaymentSafety safety, Instant at) {
-    at = requireTime(at);
+  public PayInChange observe(OnChainTransfer transfer, PaymentSafety safety, Instant processedAt) {
+    processedAt = requireTime(processedAt);
     requireOwnership(transfer.facts());
     safety.requireScope(id(), transfer.facts().identity(), terms().asset().deployment().id());
     if (transfer.hasConflictingFacts() || safety.status() == PaymentSafety.Status.CONFLICTED) {
-      return quarantine(HoldReason.CONFLICTING_TRANSFER_FACTS, transfer.facts().identity(), at);
+      return quarantine(
+          HoldReason.CONFLICTING_TRANSFER_FACTS, transfer.facts().identity(), processedAt);
     }
     if (transfer.isReorganized() || safety.status() == PaymentSafety.Status.REORGED) {
       return unchanged();
     }
     TransferIdentity identity = transfer.facts().identity();
-    if (snapshot.candidate().isPresent() && !snapshot.candidate().get().equals(identity)) {
-      return quarantine(HoldReason.MULTIPLE_TRANSFERS, identity, at);
+    if (hasDifferentCandidate(identity)) {
+      return quarantine(HoldReason.MULTIPLE_TRANSFERS, identity, processedAt);
     }
     Optional<HoldReason> anomaly = anomalyIn(transfer.facts());
     if (anomaly.isPresent()) {
-      return quarantine(anomaly.get(), identity, at);
+      return quarantine(anomaly.get(), identity, processedAt);
     }
     if (state() == PayInState.FAILED) {
-      return quarantine(HoldReason.PROCESSING_FAILED, identity, at);
+      return quarantine(HoldReason.PROCESSING_FAILED, identity, processedAt);
     }
-    if (state() == PayInState.ON_HOLD
-        || snapshot.settlement().isPresent()
-        || state() == PayInState.CONFIRMED) {
+    if (observationCannotAdvanceState()) {
       return unchanged();
     }
-    boolean confirmed =
-        (safety.status() == PaymentSafety.Status.CLEAR
-                || safety.status() == PaymentSafety.Status.PENDING_OBSERVATIONS)
-            && transfer.isConfirmedBy(terms().asset().confirmationPolicy());
+    return recordEligibleObservation(transfer, processedAt);
+  }
+
+  private PayInChange recordEligibleObservation(OnChainTransfer transfer, Instant processedAt) {
+    boolean confirmed = transfer.isConfirmedBy(terms().asset().confirmationPolicy());
     PayInState target = confirmed ? PayInState.CONFIRMED : PayInState.DETECTED;
     return changed(
         snapshot.depositAddress(),
-        Optional.of(identity),
+        Optional.of(transfer.facts().identity()),
         snapshot.settlement(),
         Set.of(),
         List.of(target),
         confirmed ? TransitionReason.CONFIRMATIONS_REACHED : TransitionReason.TRANSFER_DETECTED,
-        at,
+        processedAt,
         Optional.empty());
   }
 
-  public PayInChange expire(Instant at) {
-    at = requireTime(at);
-    if (!isDue(at) || (state() != PayInState.CREATED && state() != PayInState.AWAITING_PAYMENT)) {
+  public PayInChange expire(Instant processedAt) {
+    processedAt = requireTime(processedAt);
+    if (!isDue(processedAt)
+        || (state() != PayInState.CREATED && state() != PayInState.AWAITING_PAYMENT)) {
       return unchanged();
     }
     return changed(
@@ -166,12 +169,12 @@ public final class PayIn {
         Set.of(),
         List.of(PayInState.EXPIRED),
         TransitionReason.EXPIRED_WITHOUT_PAYMENT,
-        at,
+        processedAt,
         Optional.empty());
   }
 
-  public PayInChange failPermanently(Instant at) {
-    at = requireTime(at);
+  public PayInChange failPermanently(Instant processedAt) {
+    processedAt = requireTime(processedAt);
     if (state() == PayInState.FAILED) {
       return unchanged();
     }
@@ -182,13 +185,13 @@ public final class PayIn {
         holdReasons(),
         List.of(PayInState.FAILED),
         TransitionReason.PROCESSING_FAILED,
-        at,
+        processedAt,
         Optional.empty());
   }
 
   public PayInChange recordSettlement(
-      OnChainTransfer transfer, PaymentSafety safety, JournalEntry entry, Instant at) {
-    at = requireTime(at);
+      OnChainTransfer transfer, PaymentSafety safety, JournalEntry entry, Instant processedAt) {
+    processedAt = requireTime(processedAt);
     requireOwnership(transfer.facts());
     safety.requireScope(id(), transfer.facts().identity(), terms().asset().deployment().id());
     requireSettlementJournal(entry, transfer.facts());
@@ -206,7 +209,7 @@ public final class PayIn {
       throw new DomainRuleViolation(
           "Settlement requires a single confirmed eligible safe transfer");
     }
-    if (!entry.recordedAt().equals(at)) {
+    if (!entry.recordedAt().equals(processedAt)) {
       throw new LedgerInvariantViolation("Settlement journal and transition must share their time");
     }
     SettlementReference reference =
@@ -218,17 +221,18 @@ public final class PayIn {
         Set.of(),
         List.of(PayInState.SETTLED),
         TransitionReason.SETTLEMENT_POSTED,
-        at,
+        processedAt,
         Optional.of(entry));
   }
 
-  public PayInChange applyUncreditedReorganization(TransferChange change, Instant at) {
-    at = requireTime(at);
+  public PayInChange applyUncreditedReorganization(TransferChange change, Instant processedAt) {
+    processedAt = requireTime(processedAt);
     OnChainTransfer transfer = change.after();
     requireOwnership(transfer.facts());
     if (!change.becameReorganized()) {
       return transfer.hasConflictingFacts() && !change.before().hasConflictingFacts()
-          ? quarantine(HoldReason.CONFLICTING_TRANSFER_FACTS, transfer.facts().identity(), at)
+          ? quarantine(
+              HoldReason.CONFLICTING_TRANSFER_FACTS, transfer.facts().identity(), processedAt)
           : unchanged();
     }
     if (snapshot.settlement().isPresent()) {
@@ -237,16 +241,14 @@ public final class PayIn {
       }
       return unchanged();
     }
-    if (state() == PayInState.FAILED
-        || (snapshot.candidate().isPresent()
-            && !snapshot.candidate().get().equals(transfer.facts().identity()))) {
+    if (state() == PayInState.FAILED || hasDifferentCandidate(transfer.facts().identity())) {
       return unchanged();
     }
-    List<PayInState> path = new ArrayList<PayInState>();
+    List<PayInState> path = new ArrayList<>();
     path.add(PayInState.AWAITING_PAYMENT);
     if (!holdReasons().isEmpty()) {
       path.add(PayInState.ON_HOLD);
-    } else if (isDue(at)) {
+    } else if (isDue(processedAt)) {
       path.add(PayInState.EXPIRED);
     }
     return changed(
@@ -256,13 +258,13 @@ public final class PayIn {
         holdReasons(),
         path,
         TransitionReason.TRANSFER_REORGANIZED,
-        at,
+        processedAt,
         Optional.empty());
   }
 
   public PayInChange recordReversal(
-      TransferChange change, JournalEntry original, JournalEntry reversal, Instant at) {
-    at = requireTime(at);
+      TransferChange change, JournalEntry original, JournalEntry reversal, Instant processedAt) {
+    processedAt = requireTime(processedAt);
     TransferFacts facts = change.after().facts();
     requireOwnership(facts);
     requireSettlementJournal(original, facts);
@@ -280,7 +282,7 @@ public final class PayIn {
     if (reference.reversalEntryId().isPresent()) {
       return unchanged();
     }
-    if (!reversal.recordedAt().equals(at)) {
+    if (!reversal.recordedAt().equals(processedAt)) {
       throw new LedgerInvariantViolation("Reversal journal and transition must share their time");
     }
     Set<HoldReason> reasons = reasonsIncluding(HoldReason.REORGANIZED);
@@ -291,7 +293,7 @@ public final class PayIn {
         reasons,
         List.of(PayInState.ON_HOLD),
         TransitionReason.SETTLEMENT_REVERSED,
-        at,
+        processedAt,
         Optional.of(reversal));
   }
 
@@ -319,7 +321,8 @@ public final class PayIn {
     return snapshot;
   }
 
-  private PayInChange quarantine(HoldReason reason, TransferIdentity identity, Instant at) {
+  private PayInChange quarantine(
+      HoldReason reason, TransferIdentity identity, Instant processedAt) {
     Set<HoldReason> reasons = reasonsIncluding(reason);
     if (state() == PayInState.FAILED) {
       reasons.add(HoldReason.PROCESSING_FAILED);
@@ -331,7 +334,7 @@ public final class PayIn {
         reasons,
         state() == PayInState.ON_HOLD ? List.of() : List.of(PayInState.ON_HOLD),
         TransitionReason.QUARANTINED,
-        at,
+        processedAt,
         Optional.empty());
   }
 
@@ -340,6 +343,16 @@ public final class PayIn {
     reasons.addAll(holdReasons());
     reasons.add(reason);
     return reasons;
+  }
+
+  private boolean hasDifferentCandidate(TransferIdentity identity) {
+    return snapshot.candidate().isPresent() && !snapshot.candidate().get().equals(identity);
+  }
+
+  private boolean observationCannotAdvanceState() {
+    return state() == PayInState.ON_HOLD
+        || snapshot.settlement().isPresent()
+        || state() == PayInState.CONFIRMED;
   }
 
   private Optional<HoldReason> anomalyIn(TransferFacts facts) {
@@ -387,16 +400,16 @@ public final class PayIn {
     }
   }
 
-  private Instant requireTime(Instant at) {
-    Instant canonical = TimestampPrecision.canonical(at);
+  private Instant requireTime(Instant processedAt) {
+    Instant canonical = TimestampPrecision.canonical(processedAt);
     if (canonical.isBefore(snapshot.changedAt())) {
       throw new DomainRuleViolation("Pay-in changes cannot predate its latest transition");
     }
     return canonical;
   }
 
-  private boolean isDue(Instant at) {
-    return !at.isBefore(terms().expiresAt());
+  private boolean isDue(Instant processedAt) {
+    return !processedAt.isBefore(terms().expiresAt());
   }
 
   private PayInChange unchanged() {
@@ -410,9 +423,9 @@ public final class PayIn {
       Set<HoldReason> reasons,
       List<PayInState> path,
       TransitionReason reason,
-      Instant at,
+      Instant processedAt,
       Optional<JournalEntry> journal) {
-    List<PayInTransition> transitions = new ArrayList<PayInTransition>();
+    List<PayInTransition> transitions = new ArrayList<>();
     PayInState previous = state();
     long sequence = sequence();
     for (int index = 0; index < path.size(); index++) {
@@ -434,7 +447,7 @@ public final class PayIn {
               next,
               next == PayInState.ON_HOLD ? reasons : Set.of(),
               reason,
-              at,
+              processedAt,
               effect));
       previous = next;
     }
@@ -448,7 +461,7 @@ public final class PayIn {
             candidate,
             settlement,
             sequence,
-            transitions.isEmpty() ? snapshot.changedAt() : at);
+            transitions.isEmpty() ? snapshot.changedAt() : processedAt);
     return new PayInChange(Optional.of(snapshot), new PayIn(updated), transitions, journal);
   }
 }

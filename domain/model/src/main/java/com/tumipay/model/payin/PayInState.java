@@ -10,6 +10,18 @@ public enum PayInState {
   ON_HOLD,
   FAILED;
 
+  public boolean requiresDepositAddress() {
+    return this == AWAITING_PAYMENT || requiresCandidate();
+  }
+
+  public boolean requiresCandidate() {
+    return this == DETECTED || this == CONFIRMED || this == SETTLED;
+  }
+
+  public boolean permitsCandidate() {
+    return this != CREATED && this != AWAITING_PAYMENT && this != EXPIRED;
+  }
+
   public boolean canTransitionTo(PayInState next) {
     return switch (this) {
       case CREATED -> next == AWAITING_PAYMENT || next == EXPIRED || next == FAILED;

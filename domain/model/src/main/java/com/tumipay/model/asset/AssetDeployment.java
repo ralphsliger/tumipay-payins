@@ -14,9 +14,22 @@ public record AssetDeployment(
     int decimals,
     MinorUnits maximumAmount) {
 
+  public static final int MAX_DECIMALS = 77;
+
   public AssetDeployment {
     Objects.requireNonNull(id);
     Objects.requireNonNull(maximumAmount);
+    validateIdentifiers(assetCode, networkCode, tokenIdentifier);
+    if (deploymentVersion < 1) {
+      throw new DomainRuleViolation("Deployment version must be positive");
+    }
+    if (decimals < 0 || decimals > MAX_DECIMALS) {
+      throw new DomainRuleViolation("Deployment decimals must be between 0 and " + MAX_DECIMALS);
+    }
+  }
+
+  private static void validateIdentifiers(
+      String assetCode, String networkCode, String tokenIdentifier) {
     if (assetCode == null || !assetCode.matches("[A-Z][A-Z0-9]{0,15}")) {
       throw new DomainRuleViolation("Asset code must be a canonical registry identifier");
     }
@@ -25,9 +38,6 @@ public record AssetDeployment(
     }
     if (tokenIdentifier == null || tokenIdentifier.isBlank() || tokenIdentifier.length() > 128) {
       throw new DomainRuleViolation("Token identifier must be present and bounded");
-    }
-    if (deploymentVersion < 1 || decimals < 0 || decimals > 77) {
-      throw new DomainRuleViolation("Deployment version or decimal precision is invalid");
     }
   }
 

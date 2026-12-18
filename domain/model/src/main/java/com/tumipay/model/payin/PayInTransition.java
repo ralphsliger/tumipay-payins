@@ -30,6 +30,21 @@ public record PayInTransition(
     if (sequence < 1 || ((state == PayInState.ON_HOLD) != !holdReasons.isEmpty())) {
       throw new DomainRuleViolation("Transition sequence or hold reasons are invalid");
     }
+    validatePreviousState(sequence, previous, state, reason, financialEffect);
+    if ((state == PayInState.SETTLED) != (financialEffect == FinancialEffect.SETTLEMENT)) {
+      throw new DomainRuleViolation("Only settlement transitions can post settlement accounting");
+    }
+    if (financialEffect == FinancialEffect.REVERSAL && !canReverse(previous, state)) {
+      throw new DomainRuleViolation("Reversal requires a settled or held payment entering hold");
+    }
+  }
+
+  private static void validatePreviousState(
+      long sequence,
+      Optional<PayInState> previous,
+      PayInState state,
+      TransitionReason reason,
+      FinancialEffect financialEffect) {
     if (previous.isEmpty()) {
       if (state != PayInState.CREATED
           || sequence != 1
@@ -43,13 +58,11 @@ public record PayInTransition(
             && financialEffect == FinancialEffect.REVERSAL)) {
       throw new InvalidPayInTransition(previous.get(), state);
     }
-    if ((state == PayInState.SETTLED) != (financialEffect == FinancialEffect.SETTLEMENT)
-        || (financialEffect == FinancialEffect.REVERSAL
-            && (state != PayInState.ON_HOLD
-                || previous.isEmpty()
-                || (previous.get() != PayInState.SETTLED
-                    && previous.get() != PayInState.ON_HOLD)))) {
-      throw new DomainRuleViolation("Financial effect does not match the state transition");
-    }
+  }
+
+  private static boolean canReverse(Optional<PayInState> previous, PayInState state) {
+    return state == PayInState.ON_HOLD
+        && previous.isPresent()
+        && (previous.get() == PayInState.SETTLED || previous.get() == PayInState.ON_HOLD);
   }
 }
