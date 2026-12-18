@@ -1,0 +1,8 @@
+package com.tumipay.jpa.creation;
+
+import java.io.Serial;
+
+final class AllocationLeaseLost extends RuntimeException {
+
+  @Serial private static final long serialVersionUID = 1L;
+}

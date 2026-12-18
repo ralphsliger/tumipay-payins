@@ -59,7 +59,7 @@ class PostgreSqlFoundationIntegrationTest {
     runtimeDataSource = dataSource(true);
     LocalContainerEntityManagerFactoryBean factory = new LocalContainerEntityManagerFactoryBean();
     factory.setDataSource(runtimeDataSource);
-    factory.setPackagesToScan(AssetNetworkEntity.class.getPackageName());
+    factory.setPackagesToScan("com.tumipay.jpa");
     factory.setJpaVendorAdapter(new HibernateJpaVendorAdapter());
     factory.setJpaPropertyMap(Map.of("hibernate.hbm2ddl.auto", "validate"));
     factory.afterPropertiesSet();
@@ -88,7 +88,7 @@ class PostgreSqlFoundationIntegrationTest {
   void shouldApplyAndValidateFlywayMigrationsWithoutOrmSchemaGeneration() {
     flyway.validate();
 
-    assertThat(flyway.info().applied()).hasSize(1);
+    assertThat(flyway.info().applied()).hasSize(2);
     assertThat(flyway.info().pending()).isEmpty();
     assertThat(entityManagerFactory.isOpen()).isTrue();
   }

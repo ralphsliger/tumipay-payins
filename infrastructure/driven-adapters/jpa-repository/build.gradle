@@ -21,6 +21,7 @@ configurations {
 dependencies {
     integrationTestImplementation 'org.testcontainers:junit-jupiter'
     integrationTestImplementation 'org.testcontainers:postgresql'
+    integrationTestImplementation project(':usecase')
 }
 
 tasks.register('integrationTest', Test) {
