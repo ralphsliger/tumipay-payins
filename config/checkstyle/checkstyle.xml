@@ -19,8 +19,22 @@
         <module name="IllegalToken">
             <property name="tokens" value="LITERAL_FLOAT,LITERAL_DOUBLE"/>
         </module>
+        <module name="IllegalTokenText">
+            <property name="tokens" value="IDENT"/>
+            <property name="format" value="^var$"/>
+            <property name="message" value="Declare an explicit Java type; inferred local and lambda types are prohibited."/>
+        </module>
+        <module name="CyclomaticComplexity">
+            <property name="max" value="10"/>
+            <property name="switchBlockAsSingleDecisionPoint" value="true"/>
+        </module>
         <module name="RegexpSinglelineJava">
-            <property name="format" value="\bany(?:[A-Z][A-Za-z0-9]*)?\s*\("/>
+            <property name="format" value="@(?:org\.springframework\.(?:beans\.factory\.annotation|boot\.test\.context)\.)?(?:Autowired|SpringBootTest)\b"/>
+            <property name="message" value="Use explicit constructor wiring and focused tests, not forbidden Spring annotations."/>
+            <property name="ignoreComments" value="true"/>
+        </module>
+        <module name="RegexpSinglelineJava">
+            <property name="format" value="(?&lt;![\w.])(?:(?:org\.mockito\.)?(?:Mockito|ArgumentMatchers)\s*\.\s*)?(?:any(?:[A-Z][A-Za-z0-9]*)?|isA|isNull|notNull|isNotNull|nullable|not)\s*\("/>
             <property name="message" value="Use exact arguments or a focused ArgumentCaptor, not wildcard matchers."/>
             <property name="ignoreComments" value="true"/>
         </module>

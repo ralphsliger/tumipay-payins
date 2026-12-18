@@ -35,6 +35,52 @@ subprojects {
     }
 }
 
+project(':model') {
+    tasks.register('checkstyleForbiddenFixtures', Checkstyle) {
+        dependsOn rootProject.tasks.named('prepareQualityRuleFixtures')
+        source rootProject.fileTree('build/quality-rule-fixtures') {
+            include '*.java'
+            exclude 'ExplicitTypes.java'
+        }
+        classpath = files()
+        ignoreFailures = true
+        reports {
+            xml.required = true
+            xml.outputLocation = rootProject.layout.buildDirectory.file('reports/quality-rules/forbidden.xml')
+            html.required = false
+        }
+    }
+    tasks.register('checkstyleExplicitFixture', Checkstyle) {
+        dependsOn rootProject.tasks.named('prepareQualityRuleFixtures')
+        source rootProject.file('build/quality-rule-fixtures/ExplicitTypes.java')
+        classpath = files()
+        reports {
+            xml.required = true
+            xml.outputLocation = rootProject.layout.buildDirectory.file('reports/quality-rules/explicit.xml')
+            html.required = false
+        }
+    }
+}
+
+tasks.register('verifyQualityRules') {
+    group = 'verification'
+    description = 'Proves forbidden Java constructs fail and supported explicit code passes Checkstyle.'
+    dependsOn ':model:checkstyleForbiddenFixtures', ':model:checkstyleExplicitFixture'
+    doLast {
+        def fixtureDirectory = layout.buildDirectory.dir('quality-rule-fixtures').get().asFile
+        def rejected = layout.buildDirectory.file('reports/quality-rules/forbidden.xml').get().asFile.text
+        def expected = new groovy.json.JsonSlurper().parse(new File(fixtureDirectory, 'expected.json'))
+        expected.each { name, rule ->
+            def path = new File(fixtureDirectory, "${name}.java").absolutePath
+            def fileReport = rejected =~ /(?s)<file name="${java.util.regex.Pattern.quote(path)}">(.*?)<\/file>/
+            if (!fileReport.find() || !fileReport.group(1).contains("${rule}Check")) {
+                throw new GradleException("Quality fixture ${name} did not fail its intended rule.")
+            }
+        }
+        logger.lifecycle("Verified ${expected.size()} forbidden constructs and the explicit-type positive fixture.")
+    }
+}
+
 tasks.register('integrationTest') {
     group = 'verification'
     dependsOn {
@@ -68,4 +114,61 @@ tasks.named('jacocoMergedReport', JacocoReport) {
             it.fileTree(it.layout.buildDirectory).matching { include 'jacoco/*.exec' }.files
         }
     })
+}
+
+tasks.register('prepareQualityRuleFixtures') {
+    doLast {
+        def fixtureDirectory = layout.buildDirectory.dir('quality-rule-fixtures').get().asFile
+        def reportDirectory = layout.buildDirectory.dir('reports/quality-rules').get().asFile
+        fixtureDirectory.mkdirs()
+        reportDirectory.mkdirs()
+        def forbidden = [
+            LocalType: ['void sample() { var value = "value"; }', 'IllegalTokenText'],
+            LoopType: ['void sample() { for (var value : java.util.List.of("value")) {} }', 'IllegalTokenText'],
+            ResourceType: ['void sample() throws java.io.IOException { try (var input = java.nio.file.Files.newInputStream(java.nio.file.Path.of("input"))) {} }', 'IllegalTokenText'],
+            LambdaType: ['void sample() { java.util.function.UnaryOperator<String> identity = (var value) -> value; }', 'IllegalTokenText'],
+            AutowiredAnnotation: ['@org.springframework.beans.factory.annotation.Autowired Object dependency;', 'RegexpSinglelineJava'],
+            BootTestAnnotation: ['@org.springframework.boot.test.context.SpringBootTest class Nested {}', 'RegexpSinglelineJava'],
+            AnyMatcher: ['void sample() { any(); }', 'RegexpSinglelineJava'],
+            TypedMatcher: ['void sample() { anyString(); }', 'RegexpSinglelineJava'],
+            QualifiedMatcher: ['void sample() { org.mockito.ArgumentMatchers.any(); }', 'RegexpSinglelineJava'],
+            MockitoMatcher: ['void sample() { Mockito.isNull(); }', 'RegexpSinglelineJava'],
+            NullMatcher: ['void sample() { isNull(); }', 'RegexpSinglelineJava'],
+            NonNullMatcher: ['void sample() { notNull(); }', 'RegexpSinglelineJava'],
+            NullableMatcher: ['void sample() { nullable(String.class); }', 'RegexpSinglelineJava'],
+            TypeMatcher: ['void sample() { isA(String.class); }', 'RegexpSinglelineJava'],
+            NegatedMatcher: ['void sample() { not("value"); }', 'RegexpSinglelineJava'],
+            ExcessiveComplexity: [
+                'void sample(int value) { ' + (1..10).collect { "if (value == ${it}) { return; }" }.join(' ') + ' }',
+                'CyclomaticComplexity'
+            ]
+        ]
+        forbidden.each { name, fixture ->
+            def file = new File(fixtureDirectory, "${name}.java")
+            file.text = "class ${name} { ${fixture[0]} }\n"
+        }
+        def positive = new File(fixtureDirectory, 'ExplicitTypes.java')
+        positive.text = '''
+class ExplicitTypes {
+    void sample(java.util.List<String> values) throws java.io.IOException {
+        String text = "value";
+        for (String value : values) { text = value; }
+        try (java.io.InputStream input = java.nio.file.Files.newInputStream(java.nio.file.Path.of(text))) {
+            input.read();
+        }
+        java.util.function.UnaryOperator<String> identity = (String value) -> value;
+        assertions().isNull();
+        assertions().isNotNull();
+    }
+}
+'''
+        new File(fixtureDirectory, 'expected.json').text =
+                groovy.json.JsonOutput.toJson(forbidden.collectEntries { name, fixture ->
+                    [(name): fixture[1]]
+                })
+    }
+}
+
+tasks.named('check') {
+    dependsOn tasks.named('verifyQualityRules')
 }

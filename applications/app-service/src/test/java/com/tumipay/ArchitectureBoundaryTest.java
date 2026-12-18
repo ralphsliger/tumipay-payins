@@ -55,6 +55,24 @@ class ArchitectureBoundaryTest {
   }
 
   @Test
+  void shouldKeepDomainAndUseCasesIndependentOfFrameworksAndAdapters() {
+    noClasses()
+        .that()
+        .resideInAnyPackage("com.tumipay.model..", "com.tumipay.usecase..")
+        .should()
+        .dependOnClassesThat()
+        .resideOutsideOfPackages("java..", "com.tumipay.model..", "com.tumipay.usecase..")
+        .check(productionClasses);
+    noClasses()
+        .that()
+        .resideInAPackage("com.tumipay.model..")
+        .should()
+        .dependOnClassesThat()
+        .resideInAPackage("com.tumipay.usecase..")
+        .check(productionClasses);
+  }
+
+  @Test
   void shouldRejectFieldInjection() {
     noFields()
         .should()
