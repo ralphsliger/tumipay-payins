@@ -174,9 +174,9 @@ public final class PostgreSqlCreationFixture implements AutoCloseable {
         TRUNCATE payer, pay_in, pay_in_metadata, address_guard, deposit_address, state_history,
             outbox_notification, api_idempotency, address_request, address_request_redrive, transfer CASCADE
         """);
+    execute("UPDATE asset_network SET active = TRUE");
     execute(
-        "UPDATE asset_network SET active = TRUE, max_amount = ? WHERE asset_code = 'USDC'",
-        MinorUnits.MAX_VALUE);
+        "UPDATE asset_network SET max_amount = ? WHERE asset_code = 'USDC'", MinorUnits.MAX_VALUE);
     execute(
         "UPDATE network SET enabled = TRUE, required_confirmations = 12 WHERE code = 'ETHEREUM'");
     factory.unwrap(SessionFactory.class).getStatistics().clear();

@@ -78,4 +78,21 @@ public final class JpaAssetRegistry implements AssetRegistry {
       throw new CreationProblem(CreationProblem.Kind.STORAGE_UNAVAILABLE);
     }
   }
+
+  @Override
+  public List<AssetDeployment> findActiveDeployments(String networkCode) {
+    try {
+      List<Object[]> rows =
+          entityManager
+              .createNativeQuery(
+                  DEPLOYMENT_COLUMNS
+                      + "WHERE a.network_code = :network AND a.active ORDER BY a.asset_code",
+                  Object[].class)
+              .setParameter("network", networkCode)
+              .getResultList();
+      return rows.stream().map(AssetDeploymentMapper::fromRow).toList();
+    } catch (PersistenceException exception) {
+      throw new CreationProblem(CreationProblem.Kind.STORAGE_UNAVAILABLE);
+    }
+  }
 }
