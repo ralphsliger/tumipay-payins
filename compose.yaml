@@ -1,0 +1,35 @@
+services:
+  postgres:
+    image: postgres:17.12-bookworm@sha256:d37cf83f425854e3332fe14def56d7f1562ee512fe7b7888b9754e3b62d32a85
+    environment:
+      POSTGRES_DB: tumipay
+      POSTGRES_USER: ${DATABASE_MIGRATION_USERNAME:?Set DATABASE_MIGRATION_USERNAME}
+      POSTGRES_PASSWORD: ${DATABASE_MIGRATION_PASSWORD:?Set DATABASE_MIGRATION_PASSWORD}
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:?Set DATABASE_PASSWORD}
+    ports:
+      - "127.0.0.1:${DATABASE_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./deployment/postgres/01-create-runtime-role.sql:/docker-entrypoint-initdb.d/01-create-runtime-role.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+  application:
+    build:
+      context: .
+      dockerfile: deployment/Dockerfile
+    environment:
+      DATABASE_URL: jdbc:postgresql://postgres:5432/tumipay
+      DATABASE_USERNAME: tumipay_runtime
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:?Set DATABASE_PASSWORD}
+      DATABASE_MIGRATION_USERNAME: ${DATABASE_MIGRATION_USERNAME:?Set DATABASE_MIGRATION_USERNAME}
+      DATABASE_MIGRATION_PASSWORD: ${DATABASE_MIGRATION_PASSWORD:?Set DATABASE_MIGRATION_PASSWORD}
+    ports:
+      - "127.0.0.1:${HTTP_PORT:-8080}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+volumes:
+  postgres-data:

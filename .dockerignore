@@ -1,0 +1,8 @@
+**
+!deployment/
+!deployment/Dockerfile
+!applications/
+!applications/app-service/
+!applications/app-service/build/
+!applications/app-service/build/libs/
+!applications/app-service/build/libs/tumipay-payins.jar

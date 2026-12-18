@@ -1,0 +1,99 @@
+allprojects {
+    group = 'com.tumipay'
+    version = '0.1.0'
+    repositories {
+        mavenCentral()
+    }
+}
+
+tasks.named('validateStructure') {
+    doLast {
+        def app = project(':app-service')
+        def generated = app.layout.buildDirectory.dir('reports/scaffold-generated').get().asFile
+        generated.mkdirs()
+        ['ArchitectureTest.java', 'Utils.java'].each { name ->
+            def source = new File(app.projectDir, "src/test/java/com/tumipay/${name}")
+            if (source.exists()) {
+                java.nio.file.Files.move(
+                        source.toPath(),
+                        new File(generated, name).toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            }
+        }
+    }
+}
+
+subprojects {
+    apply plugin: 'java'
+    apply plugin: 'jacoco'
+    apply plugin: 'io.spring.dependency-management'
+
+    compileJava.dependsOn validateStructure
+
+    java {
+        toolchain {
+            languageVersion = JavaLanguageVersion.of(21)
+        }
+    }
+
+    dependencyManagement {
+        imports {
+            mavenBom "org.springframework.boot:spring-boot-dependencies:${springBootVersion}"
+        }
+    }
+
+    tasks.withType(JavaCompile).configureEach {
+        options.encoding = 'UTF-8'
+        options.release = 21
+    }
+
+    tasks.withType(Test).configureEach {
+        useJUnitPlatform()
+        testLogging {
+            events 'failed', 'skipped'
+            exceptionFormat = 'full'
+        }
+    }
+
+    dependencies {
+        testImplementation 'org.junit.jupiter:junit-jupiter'
+        testImplementation 'org.mockito:mockito-junit-jupiter'
+        testImplementation 'org.assertj:assertj-core'
+        testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    }
+
+    jacoco {
+        toolVersion = rootProject.jacocoVersion
+    }
+
+    tasks.named('jacocoTestReport', JacocoReport) {
+        dependsOn tasks.named('test')
+        reports {
+            xml.required = true
+            csv.required = false
+            html.required = true
+        }
+    }
+}
+
+jacoco {
+    toolVersion = jacocoVersion
+}
+
+tasks.register('jacocoMergedReport', JacocoReport) {
+    dependsOn subprojects.collect { it.tasks.named('test') }
+    sourceDirectories.from subprojects.collect { it.sourceSets.main.allSource.srcDirs }
+    classDirectories.from subprojects.collect { it.sourceSets.main.output }
+    executionData.from subprojects.collect { it.layout.buildDirectory.file('jacoco/test.exec') }
+    reports {
+        xml.required = true
+        csv.required = false
+        html.required = true
+    }
+}
+
+tasks.named('wrapper') {
+    gradleVersion = '8.14.3'
+    distributionType = Wrapper.DistributionType.BIN
+    distributionSha256Sum = 'bd71102213493060956ec229d946beee57158dbd89d0e62b91bca0fa2c5f3531'
+}

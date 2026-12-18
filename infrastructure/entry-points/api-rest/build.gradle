@@ -1,0 +1,17 @@
+dependencies {
+    implementation project(':usecase')
+    implementation project(':model')
+    implementation 'org.springframework.boot:spring-boot-starter-web'
+    implementation 'org.springframework.boot:spring-boot-starter-actuator'
+}
+
+tasks.named('processResources') {
+    from(rootProject.file('api/openapi.yaml')) {
+        into ''
+    }
+}
+
+dependencies {
+    testImplementation 'org.springframework:spring-test'
+    testImplementation 'org.hamcrest:hamcrest'
+}

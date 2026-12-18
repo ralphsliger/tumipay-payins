@@ -1,0 +1,15 @@
+plugins {
+    id 'base'
+    id 'co.com.bancolombia.cleanArchitecture' version '3.27.0'
+    id 'org.springframework.boot' version '3.5.16' apply false
+    id 'jacoco'
+    id 'com.diffplug.spotless' version '7.0.4' apply false
+}
+
+ext {
+    springBootVersion = '3.5.16'
+    jacocoVersion = '0.8.14'
+}
+
+apply from: './main.gradle'
+apply from: './quality.gradle'

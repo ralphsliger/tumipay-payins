@@ -1,0 +1,21 @@
+apply plugin: 'org.springframework.boot'
+
+dependencies {
+    implementation project(':merchant-notification')
+    implementation project(':custody-simulator')
+    implementation project(':jpa-repository')
+    implementation project(':api-rest')
+    implementation project(':model')
+    implementation project(':usecase')
+    implementation 'org.springframework.boot:spring-boot-starter'
+    testImplementation 'com.tngtech.archunit:archunit:1.4.1'
+    testImplementation 'com.fasterxml.jackson.core:jackson-databind'
+}
+
+jar {
+    enabled = false
+}
+
+bootJar {
+    archiveFileName = 'tumipay-payins.jar'
+}

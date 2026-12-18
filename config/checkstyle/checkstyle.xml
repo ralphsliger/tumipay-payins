@@ -1,0 +1,33 @@
+<?xml version="1.0"?>
+<!DOCTYPE module PUBLIC
+    "-//Checkstyle//DTD Checkstyle Configuration 1.3//EN"
+    "https://checkstyle.org/dtds/configuration_1_3.dtd">
+<module name="Checker">
+    <property name="charset" value="UTF-8"/>
+    <module name="TreeWalker">
+        <module name="AvoidStarImport"/>
+        <module name="UnusedImports"/>
+        <module name="EqualsHashCode"/>
+        <module name="EmptyCatchBlock"/>
+        <module name="IllegalCatch">
+            <property name="illegalClassNames" value="java.lang.Exception,java.lang.Throwable"/>
+        </module>
+        <module name="IllegalImport">
+            <property name="illegalClasses"
+                value="org.springframework.beans.factory.annotation.Autowired,org.springframework.boot.test.context.SpringBootTest"/>
+        </module>
+        <module name="IllegalToken">
+            <property name="tokens" value="LITERAL_FLOAT,LITERAL_DOUBLE"/>
+        </module>
+        <module name="RegexpSinglelineJava">
+            <property name="format" value="\bany(?:[A-Z][A-Za-z0-9]*)?\s*\("/>
+            <property name="message" value="Use exact arguments or a focused ArgumentCaptor, not wildcard matchers."/>
+            <property name="ignoreComments" value="true"/>
+        </module>
+        <module name="RegexpSinglelineJava">
+            <property name="format" value="\blenient\s*\(|RETURNS_DEEP_STUBS|Thread\.sleep\s*\("/>
+            <property name="message" value="Use strict stubbing and deterministic synchronization."/>
+            <property name="ignoreComments" value="true"/>
+        </module>
+    </module>
+</module>

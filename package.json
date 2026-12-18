@@ -1,0 +1,14 @@
+{
+  "name": "tumipay-contract-checks",
+  "private": true,
+  "version": "0.1.0",
+  "engines": {
+    "node": ">=22.20.0"
+  },
+  "scripts": {
+    "lint:api": "redocly lint api/openapi.yaml"
+  },
+  "devDependencies": {
+    "@redocly/cli": "2.97.0"
+  }
+}
