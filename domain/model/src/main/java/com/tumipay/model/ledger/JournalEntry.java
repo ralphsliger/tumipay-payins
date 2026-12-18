@@ -1,0 +1,188 @@
+package com.tumipay.model.ledger;
+
+import com.tumipay.model.asset.AssetDeployment;
+import com.tumipay.model.money.MinorUnits;
+import com.tumipay.model.transfer.TransferIdentity;
+import java.time.Instant;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+
+public final class JournalEntry {
+
+  private final UUID id;
+  private final UUID payInId;
+  private final TransferIdentity transfer;
+  private final EntryKind kind;
+  private final MinorUnits amount;
+  private final List<LedgerPosting> postings;
+  private final Optional<UUID> reversesEntryId;
+  private final Instant recordedAt;
+
+  private JournalEntry(
+      UUID id,
+      UUID payInId,
+      TransferIdentity transfer,
+      EntryKind kind,
+      MinorUnits amount,
+      List<LedgerPosting> postings,
+      Optional<UUID> reversesEntryId,
+      Instant recordedAt) {
+    this.id = Objects.requireNonNull(id);
+    this.payInId = Objects.requireNonNull(payInId);
+    this.transfer = Objects.requireNonNull(transfer);
+    this.kind = Objects.requireNonNull(kind);
+    this.amount = Objects.requireNonNull(amount);
+    this.recordedAt = Objects.requireNonNull(recordedAt);
+    this.reversesEntryId = Objects.requireNonNull(reversesEntryId);
+    validatePostings(postings);
+    this.postings = List.copyOf(postings);
+  }
+
+  public static JournalEntry settlement(
+      UUID id,
+      UUID payInId,
+      TransferIdentity transfer,
+      MinorUnits amount,
+      List<LedgerPosting> postings,
+      Instant recordedAt) {
+    return new JournalEntry(
+        id,
+        payInId,
+        transfer,
+        EntryKind.SETTLEMENT,
+        amount,
+        postings,
+        Optional.empty(),
+        recordedAt);
+  }
+
+  public JournalEntry reverse(UUID reversalId, Instant at) {
+    return reversal(reversalId, this, postings.stream().map(LedgerPosting::opposite).toList(), at);
+  }
+
+  public static JournalEntry reversal(
+      UUID id, JournalEntry original, List<LedgerPosting> inversePostings, Instant at) {
+    Objects.requireNonNull(original);
+    if (original.kind != EntryKind.SETTLEMENT
+        || original.id.equals(id)
+        || at.isBefore(original.recordedAt)) {
+      throw new LedgerInvariantViolation("Reversal must reference an earlier distinct settlement");
+    }
+    var reversal =
+        new JournalEntry(
+            id,
+            original.payInId,
+            original.transfer,
+            EntryKind.REVERSAL,
+            original.amount,
+            inversePostings,
+            Optional.of(original.id),
+            at);
+    if (!reversal.isExactReversalOf(original)) {
+      throw new LedgerInvariantViolation("Reversal must exactly invert its original postings");
+    }
+    return reversal;
+  }
+
+  public boolean isExactReversalOf(JournalEntry original) {
+    if (original == null
+        || kind != EntryKind.REVERSAL
+        || original.kind != EntryKind.SETTLEMENT
+        || !reversesEntryId.equals(Optional.of(original.id))
+        || !payInId.equals(original.payInId)
+        || !transfer.equals(original.transfer)
+        || !amount.equals(original.amount)) {
+      return false;
+    }
+    return postings.stream()
+        .allMatch(
+            posting ->
+                original.postings.stream()
+                        .filter(
+                            source ->
+                                source.account().sameAccountAs(posting.account())
+                                    && source.side().opposite() == posting.side()
+                                    && source.amount().equals(posting.amount()))
+                        .count()
+                    == 1);
+  }
+
+  public UUID merchantId() {
+    return postings.stream()
+        .map(LedgerPosting::account)
+        .filter(account -> account.type() == AccountType.MERCHANT_LIABILITY)
+        .findFirst()
+        .orElseThrow()
+        .merchantId()
+        .orElseThrow();
+  }
+
+  public AssetDeployment deployment() {
+    return postings.get(0).account().deployment();
+  }
+
+  public UUID id() {
+    return id;
+  }
+
+  public UUID payInId() {
+    return payInId;
+  }
+
+  public TransferIdentity transfer() {
+    return transfer;
+  }
+
+  public EntryKind kind() {
+    return kind;
+  }
+
+  public MinorUnits amount() {
+    return amount;
+  }
+
+  public List<LedgerPosting> postings() {
+    return postings;
+  }
+
+  public Optional<UUID> reversesEntryId() {
+    return reversesEntryId;
+  }
+
+  public Instant recordedAt() {
+    return recordedAt;
+  }
+
+  private void validatePostings(List<LedgerPosting> lines) {
+    if (lines == null || lines.size() != 2) {
+      throw new LedgerInvariantViolation("Journal requires exactly two postings");
+    }
+    for (var line : lines) {
+      if (line == null) {
+        throw new LedgerInvariantViolation("Posting cannot be null");
+      }
+    }
+    var first = lines.get(0);
+    var second = lines.get(1);
+    if (first.side() == second.side()
+        || first.account().id().equals(second.account().id())
+        || !first.account().deployment().sameDenominationAs(second.account().deployment())
+        || !transfer.networkCode().equals(first.account().deployment().networkCode())
+        || !amount.equals(first.amount())
+        || !amount.equals(second.amount())) {
+      throw new LedgerInvariantViolation("Postings must balance exactly within one deployment");
+    }
+    var debit = first.side() == PostingSide.DEBIT ? first : second;
+    var credit = first.side() == PostingSide.CREDIT ? first : second;
+    var expectedDebit =
+        kind == EntryKind.SETTLEMENT ? AccountType.CUSTODY_ASSET : AccountType.MERCHANT_LIABILITY;
+    var expectedCredit =
+        kind == EntryKind.SETTLEMENT ? AccountType.MERCHANT_LIABILITY : AccountType.CUSTODY_ASSET;
+    if (debit.account().type() != expectedDebit || credit.account().type() != expectedCredit) {
+      throw new LedgerInvariantViolation(
+          "Posting directions do not match the accounting operation");
+    }
+  }
+}
