@@ -72,9 +72,41 @@ final class CreationJsonReader {
       if (parser.nextToken() != null) {
         throw CreationProblem.invalid("body");
       }
+      if (root == null) {
+        throw CreationProblem.invalid("body");
+      }
+      requireStorableText(root);
       return details(root);
     } catch (JacksonException | IllegalArgumentException exception) {
       throw CreationProblem.invalid("body");
+    }
+  }
+
+  private static void requireStorableText(JsonNode node) {
+    Iterator<String> names = node.fieldNames();
+    while (names.hasNext()) {
+      requireStorableText(names.next());
+    }
+    if (node.isTextual()) {
+      requireStorableText(node.textValue());
+    }
+    for (JsonNode child : node) {
+      requireStorableText(child);
+    }
+  }
+
+  private static void requireStorableText(String value) {
+    for (int index = 0; index < value.length(); index++) {
+      char current = value.charAt(index);
+      if (current == 0 || Character.isLowSurrogate(current)) {
+        throw CreationProblem.invalid("body");
+      }
+      if (Character.isHighSurrogate(current)) {
+        index++;
+        if (index == value.length() || !Character.isLowSurrogate(value.charAt(index))) {
+          throw CreationProblem.invalid("body");
+        }
+      }
     }
   }
 

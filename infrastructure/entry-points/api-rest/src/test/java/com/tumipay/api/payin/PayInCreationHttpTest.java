@@ -30,6 +30,7 @@ import com.tumipay.usecase.creation.AllocateDepositAddressUseCase;
 import com.tumipay.usecase.creation.CreatePayInUseCase;
 import com.tumipay.usecase.payin.QueryPayInUseCase;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Optional;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -113,6 +114,40 @@ class PayInCreationHttpTest {
         .isEqualTo("100");
     assertThat(result.getResponse().getContentAsString())
         .doesNotContain("Synthetic Payer", "payer@example.com", "TEST-001");
+    verifyNoInteractions(store, replies, assets, merchants, destinations, provider);
+  }
+
+  @ParameterizedTest
+  @MethodSource("unstorableText")
+  void rejectsTextPostgreSqlCannotStoreBeforePorts(String body) throws Exception {
+    mvc.perform(request(body))
+        .andExpect(status().isBadRequest())
+        .andExpect(content().string(containsString("\"response_code\":\"100\"")));
+    verifyNoInteractions(store, replies, assets, merchants, destinations, provider);
+  }
+
+  static Stream<String> unstorableText() {
+    return Stream.of(
+        BODY.replace("synthetic-order", "synthetic\\u0000order"),
+        BODY.replace("Synthetic Payer", "Synthetic \\ud800Payer"),
+        BODY.replace("Synthetic Payer", "Synthetic \\udc00Payer"),
+        BODY.replace("\"payer\":{", "\"metadata\":{\"key\\u0000\":\"value\"},\"payer\":{"));
+  }
+
+  @Test
+  void rejectsMalformedUtf8BytesBeforePorts() throws Exception {
+    byte[] valid = BODY.getBytes(StandardCharsets.UTF_8);
+    byte[] malformed = Arrays.copyOf(valid, valid.length);
+    int position = BODY.indexOf("Synthetic Payer");
+    malformed[position] = (byte) 0xC3;
+    malformed[position + 1] = (byte) 0x28;
+
+    mvc.perform(
+            post(URL)
+                .contentType("application/json")
+                .header("Idempotency-Key", "synthetic-key")
+                .content(malformed))
+        .andExpect(status().isBadRequest());
     verifyNoInteractions(store, replies, assets, merchants, destinations, provider);
   }
 
