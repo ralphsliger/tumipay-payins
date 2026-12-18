@@ -20,9 +20,9 @@
 - [x] 4.3 Implement contract-faithful REST creation/errors/queries and T01–T05/partial crash/pagination tests; synchronize assessment documentation (P04). Commits c40b1bf, 93adcd1, 0c7b3ca, af3b31d, ee54a5d, 4efe1a7.
 - [x] 4.4 Version OpenSpec in Git, synchronize Phase 4 specification and contract, record specification provenance and enforce strict OpenSpec validation as a phase and CI gate. STOP for owner review before Phase 5.
 ## 5. Custody events — dependent on 4
-- [ ] 5.1 Implement bounded raw-byte HMAC validation and authenticated durable inbox/replay/conflict recording.
-- [ ] 5.2 Implement safe leased inbox claims, transfer dedup/fact folding/out-of-order updates and terminal reorg tombstones.
-- [ ] 5.3 Implement unknown-address reconciliation, anomalous amounts/multiple/late/conflicting observations and deterministic expiration races; execute T06,T07,T09–T12,T15–T19,T23, the confirmation part of T08 and extra scenarios and record verification evidence (P05). Settlement parts of T08 and T13/T14 belong to Phase 6.
+- [x] 5.1 Implement bounded raw-byte HMAC validation and authenticated durable inbox/replay/conflict recording. Specified in 778179c; commits af089c4, 81d9e39, f3f2bac, ab3c3db.
+- [x] 5.2 Implement safe leased inbox claims, transfer dedup/fact folding/out-of-order updates and terminal reorg tombstones. Commits af089c4, f3f2bac, ab3c3db.
+- [x] 5.3 Implement unknown-address reconciliation, anomalous amounts/multiple/late/conflicting observations and deterministic expiration races; execute T06,T07,T09–T12,T15–T19,T23, the confirmation part of T08 and extra scenarios and record verification evidence (P05). Settlement parts of T08 and T13/T14 belong to Phase 6. Commits f3f2bac, d6e2ca4; uncached full gate at d6e2ca4: 507 tests including 43 PostgreSQL, 0 failures. STOP for owner review before Phase 6.
 ## 6. Financial settlement — dependent on 5
 - [ ] 6.1 Implement DB-enforced append-only two-legged journals, constrained posting path, typed/asset/merchant/inverse and unique financial checks.
 - [ ] 6.2 Atomically persist eligible settlement/reversal with order/transfer/event/history/outbox under the common order lock.
