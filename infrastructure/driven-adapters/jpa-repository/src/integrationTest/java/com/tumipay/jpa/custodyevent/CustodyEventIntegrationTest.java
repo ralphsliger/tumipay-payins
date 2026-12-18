@@ -186,6 +186,27 @@ class CustodyEventIntegrationTest {
   }
 
   @Test
+  void conflictAfterConfirmationHoldsTheConfirmedOrder() throws SQLException {
+    create(ORDER);
+    CustodyEvent detection = event("detected", CustodyEventType.TRANSFER_DETECTED, 3, FIRST_SEEN);
+    ingest(detection);
+    ingest(event("confirmed", CustodyEventType.CONFIRMATIONS_UPDATED, 12, LATER));
+    processDue();
+
+    ingestion.ingest(detection, "changed bytes".getBytes(StandardCharsets.UTF_8));
+    processDue();
+
+    PayInDetails details = database.queries.detail(ORDER);
+    assertThat(details.order().state()).isEqualTo(PayInState.ON_HOLD);
+    assertThat(details.order().holdReasons())
+        .extracting(Enum::name)
+        .containsExactly("CONFLICTING_TRANSFER_FACTS");
+    assertThat(details.stateHistory().items())
+        .extracting(transition -> transition.state())
+        .containsSubsequence(PayInState.CONFIRMED, PayInState.ON_HOLD);
+  }
+
+  @Test
   void differentEventIdentifiersForOneTransferProjectASingleTransfer() throws SQLException {
     create(ORDER);
 
