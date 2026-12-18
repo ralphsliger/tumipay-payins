@@ -42,12 +42,12 @@ public final class PayInFixture {
   }
 
   public static PayIn confirmed() {
-    var transfer = OnChainTransferFixture.transfer(12);
+    OnChainTransfer transfer = OnChainTransferFixture.transfer(12);
     return awaiting().observe(transfer, safety(transfer), PROCESSED_AT).payIn();
   }
 
   public static PayIn settled() {
-    var transfer = OnChainTransferFixture.transfer(12);
+    OnChainTransfer transfer = OnChainTransferFixture.transfer(12);
     return confirmed()
         .recordSettlement(
             transfer, safety(transfer), JournalEntryFixture.settlement(), PROCESSED_AT)
@@ -72,7 +72,7 @@ public final class PayInFixture {
   }
 
   public static OnChainTransfer additionalTransfer() {
-    var identity = TransferIdentity.evm("ETHEREUM", "0x" + "b".repeat(64), 1);
+    TransferIdentity identity = TransferIdentity.evm("ETHEREUM", "0x" + "b".repeat(64), 1);
     return OnChainTransfer.detected(
         OnChainTransferFixture.withIdentity(OnChainTransferFixture.facts(), identity),
         12,
@@ -80,8 +80,8 @@ public final class PayInFixture {
   }
 
   public static OnChainTransfer occurredAt(Instant at) {
-    var original = OnChainTransferFixture.facts();
-    var facts =
+    TransferFacts original = OnChainTransferFixture.facts();
+    TransferFacts facts =
         new TransferFacts(
             original.identity(),
             original.deployment(),

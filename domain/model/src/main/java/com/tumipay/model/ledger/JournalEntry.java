@@ -71,7 +71,7 @@ public final class JournalEntry {
         || at.isBefore(original.recordedAt)) {
       throw new LedgerInvariantViolation("Reversal must reference an earlier distinct settlement");
     }
-    var reversal =
+    JournalEntry reversal =
         new JournalEntry(
             id,
             original.payInId,
@@ -160,13 +160,13 @@ public final class JournalEntry {
     if (lines == null || lines.size() != 2) {
       throw new LedgerInvariantViolation("Journal requires exactly two postings");
     }
-    for (var line : lines) {
+    for (LedgerPosting line : lines) {
       if (line == null) {
         throw new LedgerInvariantViolation("Posting cannot be null");
       }
     }
-    var first = lines.get(0);
-    var second = lines.get(1);
+    LedgerPosting first = lines.get(0);
+    LedgerPosting second = lines.get(1);
     if (first.side() == second.side()
         || first.account().id().equals(second.account().id())
         || !first.account().deployment().sameDenominationAs(second.account().deployment())
@@ -175,11 +175,11 @@ public final class JournalEntry {
         || !amount.equals(second.amount())) {
       throw new LedgerInvariantViolation("Postings must balance exactly within one deployment");
     }
-    var debit = first.side() == PostingSide.DEBIT ? first : second;
-    var credit = first.side() == PostingSide.CREDIT ? first : second;
-    var expectedDebit =
+    LedgerPosting debit = first.side() == PostingSide.DEBIT ? first : second;
+    LedgerPosting credit = first.side() == PostingSide.CREDIT ? first : second;
+    AccountType expectedDebit =
         kind == EntryKind.SETTLEMENT ? AccountType.CUSTODY_ASSET : AccountType.MERCHANT_LIABILITY;
-    var expectedCredit =
+    AccountType expectedCredit =
         kind == EntryKind.SETTLEMENT ? AccountType.MERCHANT_LIABILITY : AccountType.CUSTODY_ASSET;
     if (debit.account().type() != expectedDebit || credit.account().type() != expectedCredit) {
       throw new LedgerInvariantViolation(

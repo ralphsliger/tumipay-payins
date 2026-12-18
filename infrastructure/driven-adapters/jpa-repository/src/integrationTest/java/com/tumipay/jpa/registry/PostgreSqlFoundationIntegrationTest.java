@@ -7,10 +7,13 @@ import com.tumipay.jpa.registry.entity.AssetNetworkEntity;
 import com.tumipay.jpa.registry.repository.AssetNetworkJpaRepository;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
+import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import java.math.BigInteger;
 import java.sql.Connection;
+import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.Map;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterAll;
@@ -47,14 +50,14 @@ class PostgreSqlFoundationIntegrationTest {
   @BeforeAll
   static void migrateAndWireOnlyPersistenceInfrastructure() throws SQLException {
     ownerDataSource = dataSource(false);
-    try (var connection = ownerDataSource.getConnection();
-        var statement = connection.createStatement()) {
+    try (Connection connection = ownerDataSource.getConnection();
+        Statement statement = connection.createStatement()) {
       statement.execute("CREATE ROLE tumipay_runtime NOLOGIN");
     }
     flyway = Flyway.configure().dataSource(ownerDataSource).cleanDisabled(true).load();
     flyway.migrate();
     runtimeDataSource = dataSource(true);
-    var factory = new LocalContainerEntityManagerFactoryBean();
+    LocalContainerEntityManagerFactoryBean factory = new LocalContainerEntityManagerFactoryBean();
     factory.setDataSource(runtimeDataSource);
     factory.setPackagesToScan(AssetNetworkEntity.class.getPackageName());
     factory.setJpaVendorAdapter(new HibernateJpaVendorAdapter());
@@ -62,7 +65,8 @@ class PostgreSqlFoundationIntegrationTest {
     factory.afterPropertiesSet();
     entityManagerFactory = factory.getObject();
     transaction = new TransactionTemplate(new JpaTransactionManager(entityManagerFactory));
-    var entityManager = SharedEntityManagerCreator.createSharedEntityManager(entityManagerFactory);
+    EntityManager entityManager =
+        SharedEntityManagerCreator.createSharedEntityManager(entityManagerFactory);
     repository =
         new JpaRepositoryFactory(entityManager).getRepository(AssetNetworkJpaRepository.class);
   }
@@ -91,7 +95,7 @@ class PostgreSqlFoundationIntegrationTest {
 
   @Test
   void shouldReadTheRegisteredDeploymentWithExactUint256PrecisionThroughJpa() {
-    var deployment =
+    AssetNetworkEntity deployment =
         transaction.execute(
             status ->
                 repository
@@ -109,9 +113,9 @@ class PostgreSqlFoundationIntegrationTest {
 
   @Test
   void shouldRejectOutOfRangeRegistryPolicyAndRollbackEarlierWrites() throws SQLException {
-    try (var connection = ownerDataSource.getConnection()) {
+    try (Connection connection = ownerDataSource.getConnection()) {
       connection.setAutoCommit(false);
-      try (var statement = connection.createStatement()) {
+      try (Statement statement = connection.createStatement()) {
         statement.execute("INSERT INTO network VALUES ('SYNTHETIC', 1, TRUE)");
         assertThatThrownBy(
                 () -> statement.execute("INSERT INTO network VALUES ('INVALID', 0, TRUE)"))
@@ -127,8 +131,8 @@ class PostgreSqlFoundationIntegrationTest {
 
   @Test
   void shouldRejectDuplicateActiveAssetNetworkDeployment() throws SQLException {
-    try (var connection = ownerDataSource.getConnection();
-        var statement = connection.createStatement()) {
+    try (Connection connection = ownerDataSource.getConnection();
+        Statement statement = connection.createStatement()) {
       assertThatThrownBy(
               () ->
                   statement.execute(
@@ -148,8 +152,8 @@ class PostgreSqlFoundationIntegrationTest {
 
   @Test
   void shouldPreventRuntimeRoleFromChangingRegistryOrCreatingTables() throws SQLException {
-    try (var connection = runtimeDataSource.getConnection();
-        var statement = connection.createStatement()) {
+    try (Connection connection = runtimeDataSource.getConnection();
+        Statement statement = connection.createStatement()) {
       assertThatThrownBy(() -> statement.execute("UPDATE network SET required_confirmations = 1"))
           .isInstanceOf(SQLException.class)
           .extracting(error -> ((SQLException) error).getSQLState())
@@ -162,7 +166,7 @@ class PostgreSqlFoundationIntegrationTest {
   }
 
   private static HikariDataSource dataSource(boolean runtimeRole) {
-    var configuration = new HikariConfig();
+    HikariConfig configuration = new HikariConfig();
     configuration.setJdbcUrl(POSTGRES.getJdbcUrl());
     configuration.setUsername(POSTGRES.getUsername());
     configuration.setPassword(POSTGRES.getPassword());
@@ -175,8 +179,8 @@ class PostgreSqlFoundationIntegrationTest {
 
   private static long countRows(String query) throws SQLException {
     try (Connection connection = ownerDataSource.getConnection();
-        var statement = connection.createStatement();
-        var rows = statement.executeQuery(query)) {
+        Statement statement = connection.createStatement();
+        ResultSet rows = statement.executeQuery(query)) {
       rows.next();
       return rows.getLong(1);
     }

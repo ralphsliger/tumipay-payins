@@ -11,9 +11,9 @@ class SecurityHeadersFilterTest {
 
   @Test
   void shouldProtectResponsesAndContinueTheChain() throws Exception {
-    var request = new MockHttpServletRequest();
-    var response = new MockHttpServletResponse();
-    var chain = new MockFilterChain();
+    MockHttpServletRequest request = new MockHttpServletRequest();
+    MockHttpServletResponse response = new MockHttpServletResponse();
+    MockFilterChain chain = new MockFilterChain();
 
     new SecurityHeadersFilter().doFilter(request, response, chain);
 
@@ -25,9 +25,9 @@ class SecurityHeadersFilterTest {
 
   @Test
   void shouldSetTransportSecurityOnlyForSecureRequests() throws Exception {
-    var request = new MockHttpServletRequest();
+    MockHttpServletRequest request = new MockHttpServletRequest();
     request.setSecure(true);
-    var response = new MockHttpServletResponse();
+    MockHttpServletResponse response = new MockHttpServletResponse();
 
     new SecurityHeadersFilter().doFilter(request, response, new MockFilterChain());
 

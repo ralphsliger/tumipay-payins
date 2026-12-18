@@ -26,7 +26,7 @@ public record PayInTerms(
     if (clientOrderId == null || clientOrderId.isBlank() || clientOrderId.length() > 128) {
       throw new DomainRuleViolation("Client order identifier must be present and bounded");
     }
-    var lifetime = Duration.between(createdAt, expiresAt);
+    Duration lifetime = Duration.between(createdAt, expiresAt);
     if (lifetime.compareTo(Duration.ofMinutes(1)) < 0
         || lifetime.compareTo(Duration.ofDays(1)) > 0) {
       throw new DomainRuleViolation("Order lifetime must be between one minute and one day");

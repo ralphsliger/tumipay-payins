@@ -26,7 +26,7 @@ public record PayInSnapshot(
     Objects.requireNonNull(id);
     Objects.requireNonNull(terms);
     Objects.requireNonNull(state);
-    var reasons = EnumSet.noneOf(HoldReason.class);
+    Set<HoldReason> reasons = EnumSet.noneOf(HoldReason.class);
     reasons.addAll(holdReasons);
     holdReasons = Collections.unmodifiableSet(reasons);
     Objects.requireNonNull(depositAddress);
@@ -82,7 +82,7 @@ public record PayInSnapshot(
       throw new DomainRuleViolation("Settled snapshot requires its accounting reference");
     }
     if (settlement.isPresent()) {
-      var reference = settlement.get();
+      SettlementReference reference = settlement.get();
       if ((state != PayInState.SETTLED && state != PayInState.ON_HOLD)
           || !candidate.equals(Optional.of(reference.transfer()))
           || depositAddress.isEmpty()

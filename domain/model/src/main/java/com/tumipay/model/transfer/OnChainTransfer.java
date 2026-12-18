@@ -75,7 +75,7 @@ public final class OnChainTransfer {
     if (reorganized) {
       return this;
     }
-    var latest = eventAt.isAfter(lastEventAt) ? eventAt : lastEventAt;
+    Instant latest = eventAt.isAfter(lastEventAt) ? eventAt : lastEventAt;
     return new OnChainTransfer(facts, confirmations, latest, true, conflicting);
   }
 

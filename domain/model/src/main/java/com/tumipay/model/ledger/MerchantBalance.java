@@ -4,6 +4,7 @@ import java.math.BigInteger;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 public record MerchantBalance(UUID merchantId, String assetCode, int decimals, BigInteger units) {
@@ -29,10 +30,10 @@ public record MerchantBalance(UUID merchantId, String assetCode, int decimals, B
     if (configuredDecimals < 0 || configuredDecimals > 77 || balances.size() > 78) {
       throw new LedgerInvariantViolation("Balance projection must have bounded precision groups");
     }
-    var snapshot = List.copyOf(balances);
+    List<DenominatedBalance> snapshot = List.copyOf(balances);
     int outputDecimals = configuredDecimals;
-    var precisions = new HashSet<Integer>();
-    for (var balance : snapshot) {
+    Set<Integer> precisions = new HashSet<Integer>();
+    for (DenominatedBalance balance : snapshot) {
       if (!balance.merchantId().equals(merchantId)
           || !balance.assetCode().equals(assetCode)
           || !precisions.add(balance.decimals())) {
@@ -41,8 +42,8 @@ public record MerchantBalance(UUID merchantId, String assetCode, int decimals, B
       }
       outputDecimals = Math.max(outputDecimals, balance.decimals());
     }
-    var total = BigInteger.ZERO;
-    for (var balance : snapshot) {
+    BigInteger total = BigInteger.ZERO;
+    for (DenominatedBalance balance : snapshot) {
       total =
           total.add(
               balance.units().multiply(BigInteger.TEN.pow(outputDecimals - balance.decimals())));

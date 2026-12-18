@@ -6,6 +6,7 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.fields;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.tngtech.archunit.core.domain.JavaClass;
+import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
 import org.junit.jupiter.api.Test;
@@ -17,11 +18,11 @@ class ScaffoldArchitectureRulesTest {
 
   @Test
   void shouldEnforceGeneratedScaffoldRulesWithoutSwallowingViolations() {
-    var production =
+    JavaClasses production =
         new ClassFileImporter()
             .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
             .importPackages("com.tumipay");
-    var beans =
+    JavaClasses beans =
         production.that(
             describe(
                 "application beans",
@@ -39,7 +40,7 @@ class ScaffoldArchitectureRulesTest {
             "com.tumipay.config.ApplicationConfiguration");
     classes().should().haveOnlyFinalFields().check(beans);
 
-    var domain =
+    JavaClasses domain =
         production.that(
             describe(
                 "domain classes",
@@ -54,7 +55,7 @@ class ScaffoldArchitectureRulesTest {
       fields().should().haveNameNotMatching(TECHNOLOGY_NAMES).check(domain);
     }
 
-    var useCases =
+    JavaClasses useCases =
         domain.that(describe("use cases", type -> type.getSimpleName().endsWith("UseCase")));
     if (!useCases.isEmpty()) {
       classes().should().haveOnlyFinalFields().check(useCases);

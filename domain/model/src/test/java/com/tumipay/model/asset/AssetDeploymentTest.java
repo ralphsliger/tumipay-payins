@@ -15,7 +15,7 @@ class AssetDeploymentTest {
   @ParameterizedTest
   @ValueSource(ints = {-1, 78})
   void shouldRejectUnsupportedPrecision(int decimals) {
-    var base = AssetDeploymentFixture.ethereumUsdc();
+    AssetDeployment base = AssetDeploymentFixture.ethereumUsdc();
 
     assertThatThrownBy(
             () ->
@@ -32,8 +32,8 @@ class AssetDeploymentTest {
 
   @Test
   void shouldKeepDenominationIndependentOfFutureAmountLimitChanges() {
-    var original = AssetDeploymentFixture.ethereumUsdc();
-    var changedLimit =
+    AssetDeployment original = AssetDeploymentFixture.ethereumUsdc();
+    AssetDeployment changedLimit =
         new AssetDeployment(
             original.id(),
             original.assetCode(),
@@ -60,7 +60,7 @@ class AssetDeploymentTest {
 
   @Test
   void shouldRequireTheExactConfiguredConfirmationThreshold() {
-    var policy = new ConfirmationPolicy("ETHEREUM", 12);
+    ConfirmationPolicy policy = new ConfirmationPolicy("ETHEREUM", 12);
 
     assertThat(policy.isSatisfiedBy(11)).isFalse();
     assertThat(policy.isSatisfiedBy(12)).isTrue();

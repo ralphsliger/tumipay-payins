@@ -3,6 +3,7 @@ package com.tumipay.model.ledger;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.tumipay.model.asset.AssetDeployment;
 import com.tumipay.model.fixture.AssetDeploymentFixture;
 import com.tumipay.model.fixture.JournalEntryFixture;
 import com.tumipay.model.fixture.OnChainTransferFixture;
@@ -18,17 +19,17 @@ class JournalEntryTest {
 
   @Test
   void shouldDebitCustodyAndCreditMerchantWithEqualExactAmounts() {
-    var entry = JournalEntryFixture.settlement();
+    JournalEntry entry = JournalEntryFixture.settlement();
 
     assertThat(entry.kind()).isEqualTo(EntryKind.SETTLEMENT);
     assertThat(entry.merchantId()).isEqualTo(JournalEntryFixture.MERCHANT_ID);
     assertThat(entry.postings()).hasSize(2);
-    var debits =
+    BigInteger debits =
         entry.postings().stream()
             .filter(p -> p.side() == PostingSide.DEBIT)
             .map(p -> p.amount().value())
             .reduce(BigInteger.ZERO, BigInteger::add);
-    var credits =
+    BigInteger credits =
         entry.postings().stream()
             .filter(p -> p.side() == PostingSide.CREDIT)
             .map(p -> p.amount().value())
@@ -38,7 +39,7 @@ class JournalEntryTest {
 
   @Test
   void shouldRejectEmptyOneLeggedAndExtraLeggedEntries() {
-    var postings = JournalEntryFixture.postings();
+    List<LedgerPosting> postings = JournalEntryFixture.postings();
 
     assertThatThrownBy(() -> settlement(List.of())).isInstanceOf(LedgerInvariantViolation.class);
     assertThatThrownBy(() -> settlement(List.of(postings.get(0))))
@@ -49,8 +50,8 @@ class JournalEntryTest {
 
   @Test
   void shouldRejectUnbalancedAmounts() {
-    var postings = JournalEntryFixture.postings();
-    var underCredit =
+    List<LedgerPosting> postings = JournalEntryFixture.postings();
+    LedgerPosting underCredit =
         new LedgerPosting(
             postings.get(1).account(), PostingSide.CREDIT, MinorUnits.parse("99999999"));
 
@@ -60,15 +61,16 @@ class JournalEntryTest {
 
   @Test
   void shouldRejectReversedSettlementDirections() {
-    var reversed = JournalEntryFixture.postings().stream().map(LedgerPosting::opposite).toList();
+    List<LedgerPosting> reversed =
+        JournalEntryFixture.postings().stream().map(LedgerPosting::opposite).toList();
 
     assertThatThrownBy(() -> settlement(reversed)).isInstanceOf(LedgerInvariantViolation.class);
   }
 
   @Test
   void shouldRejectSameSideAndSameAccount() {
-    var debit = JournalEntryFixture.postings().get(0);
-    var liability = JournalEntryFixture.liability();
+    LedgerPosting debit = JournalEntryFixture.postings().get(0);
+    LedgerAccount liability = JournalEntryFixture.liability();
 
     assertThatThrownBy(
             () ->
@@ -87,8 +89,8 @@ class JournalEntryTest {
 
   @Test
   void shouldRejectDifferentDeploymentEvenForTheSameAssetSymbol() {
-    var debit = JournalEntryFixture.postings().get(0);
-    var other =
+    LedgerPosting debit = JournalEntryFixture.postings().get(0);
+    LedgerAccount other =
         LedgerAccount.liability(
             UUID.fromString("77777777-7777-4777-8777-777777777777"),
             JournalEntryFixture.MERCHANT_ID,
@@ -103,7 +105,7 @@ class JournalEntryTest {
 
   @Test
   void shouldRequireMerchantOnlyForLiabilityAccounts() {
-    var deployment = AssetDeploymentFixture.ethereumUsdc();
+    AssetDeployment deployment = AssetDeploymentFixture.ethereumUsdc();
 
     assertThatThrownBy(
             () ->
@@ -125,8 +127,8 @@ class JournalEntryTest {
 
   @Test
   void shouldDefensivelyCopyPostingsAndExposeAnImmutableJournal() {
-    var mutable = new ArrayList<>(JournalEntryFixture.postings());
-    var entry = settlement(mutable);
+    List<LedgerPosting> mutable = new ArrayList<>(JournalEntryFixture.postings());
+    JournalEntry entry = settlement(mutable);
     mutable.clear();
 
     assertThat(entry.postings()).hasSize(2);
@@ -136,9 +138,9 @@ class JournalEntryTest {
 
   @Test
   void shouldAppendExactInverseWithoutMutatingOriginal() {
-    var original = JournalEntryFixture.settlement();
+    JournalEntry original = JournalEntryFixture.settlement();
 
-    var reversal =
+    JournalEntry reversal =
         original.reverse(JournalEntryFixture.REVERSAL_ID, original.recordedAt().plusSeconds(1));
 
     assertThat(reversal.isExactReversalOf(original)).isTrue();
@@ -151,8 +153,8 @@ class JournalEntryTest {
 
   @Test
   void shouldRejectReversalOfReversalAndReusedIdentityAndEarlierTime() {
-    var original = JournalEntryFixture.settlement();
-    var reversal =
+    JournalEntry original = JournalEntryFixture.settlement();
+    JournalEntry reversal =
         original.reverse(JournalEntryFixture.REVERSAL_ID, original.recordedAt().plusSeconds(1));
 
     assertThatThrownBy(
@@ -171,9 +173,9 @@ class JournalEntryTest {
 
   @Test
   void shouldRejectBalancedButDifferentReversalAccounts() {
-    var original = JournalEntryFixture.settlement();
-    var amount = original.amount();
-    var otherLiability =
+    JournalEntry original = JournalEntryFixture.settlement();
+    MinorUnits amount = original.amount();
+    LedgerAccount otherLiability =
         LedgerAccount.liability(
             UUID.fromString("77777777-7777-4777-8777-777777777777"),
             JournalEntryFixture.MERCHANT_ID,

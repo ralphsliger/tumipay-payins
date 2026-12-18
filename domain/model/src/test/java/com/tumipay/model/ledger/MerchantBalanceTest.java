@@ -19,7 +19,8 @@ class MerchantBalanceTest {
 
   @Test
   void zeroBalanceKeepsConfiguredAssetPrecision() {
-    var balance = MerchantBalance.aggregate(JournalEntryFixture.MERCHANT_ID, "USDC", 6, List.of());
+    MerchantBalance balance =
+        MerchantBalance.aggregate(JournalEntryFixture.MERCHANT_ID, "USDC", 6, List.of());
 
     assertThat(balance.units()).isZero();
     assertThat(balance.decimals()).isEqualTo(6);
@@ -27,9 +28,9 @@ class MerchantBalanceTest {
 
   @Test
   void differingNetworkDenominationsAreRescaledExactlyWithoutConversion() {
-    var sixDecimals = net(6, "100000000");
-    var eighteenDecimals = net(18, "2000000000000000000");
-    var balance =
+    DenominatedBalance sixDecimals = net(6, "100000000");
+    DenominatedBalance eighteenDecimals = net(18, "2000000000000000000");
+    MerchantBalance balance =
         MerchantBalance.aggregate(
             JournalEntryFixture.MERCHANT_ID, "USDC", 18, List.of(sixDecimals, eighteenDecimals));
 
@@ -41,7 +42,7 @@ class MerchantBalanceTest {
 
   @Test
   void historicalHigherPrecisionIsNeverRoundedDown() {
-    var balance =
+    MerchantBalance balance =
         MerchantBalance.aggregate(
             JournalEntryFixture.MERCHANT_ID, "USDC", 6, List.of(net(18, "1")));
 
@@ -51,8 +52,8 @@ class MerchantBalanceTest {
 
   @Test
   void aggregateBalanceIsNotLimitedToOneTransferUint256() {
-    var largerThanTransfer = MinorUnits.MAX_VALUE.multiply(BigInteger.TWO);
-    var balance =
+    BigInteger largerThanTransfer = MinorUnits.MAX_VALUE.multiply(BigInteger.TWO);
+    MerchantBalance balance =
         MerchantBalance.aggregate(
             JournalEntryFixture.MERCHANT_ID,
             "USDC",
@@ -67,9 +68,10 @@ class MerchantBalanceTest {
 
   @Test
   void originalAndInverseLiabilityPostingsNetToZero() {
-    var original = JournalEntryFixture.settlement();
-    var reversal = original.reverse(JournalEntryFixture.REVERSAL_ID, original.recordedAt());
-    var net =
+    JournalEntry original = JournalEntryFixture.settlement();
+    JournalEntry reversal =
+        original.reverse(JournalEntryFixture.REVERSAL_ID, original.recordedAt());
+    BigInteger net =
         List.of(original, reversal).stream()
             .flatMap(entry -> entry.postings().stream())
             .filter(posting -> posting.account().type() == AccountType.MERCHANT_LIABILITY)
@@ -79,7 +81,7 @@ class MerchantBalanceTest {
                         ? posting.amount().value()
                         : posting.amount().value().negate())
             .reduce(BigInteger.ZERO, BigInteger::add);
-    var balance =
+    MerchantBalance balance =
         MerchantBalance.aggregate(
             JournalEntryFixture.MERCHANT_ID,
             "USDC",
@@ -92,8 +94,10 @@ class MerchantBalanceTest {
 
   @Test
   void allSeventyEightPrecisionGroupsRemainExactAndBounded() {
-    var groups = IntStream.rangeClosed(0, 77).mapToObj(decimals -> net(decimals, "1")).toList();
-    var balance = MerchantBalance.aggregate(JournalEntryFixture.MERCHANT_ID, "USDC", 6, groups);
+    List<DenominatedBalance> groups =
+        IntStream.rangeClosed(0, 77).mapToObj(decimals -> net(decimals, "1")).toList();
+    MerchantBalance balance =
+        MerchantBalance.aggregate(JournalEntryFixture.MERCHANT_ID, "USDC", 6, groups);
 
     assertThat(balance.decimals()).isEqualTo(77);
     assertThat(balance.units()).isEqualTo(new BigInteger("1".repeat(78)));
@@ -118,12 +122,12 @@ class MerchantBalanceTest {
 
   @Test
   void anotherMerchantOrAssetCannotEnterBalance() {
-    var foreignMerchant =
+    DenominatedBalance foreignMerchant =
         new DenominatedBalance(
             UUID.fromString("77777777-7777-4777-8777-777777777777"), "USDC", 6, BigInteger.ONE);
-    var foreignAsset =
+    DenominatedBalance foreignAsset =
         new DenominatedBalance(JournalEntryFixture.MERCHANT_ID, "USDT", 6, BigInteger.ONE);
-    for (var foreign : List.of(foreignMerchant, foreignAsset)) {
+    for (DenominatedBalance foreign : List.of(foreignMerchant, foreignAsset)) {
       assertThatThrownBy(
               () ->
                   MerchantBalance.aggregate(

@@ -21,7 +21,7 @@ public record PayInTransition(
   public PayInTransition {
     Objects.requireNonNull(previous);
     Objects.requireNonNull(state);
-    var reasons = EnumSet.noneOf(HoldReason.class);
+    Set<HoldReason> reasons = EnumSet.noneOf(HoldReason.class);
     reasons.addAll(holdReasons);
     holdReasons = Collections.unmodifiableSet(reasons);
     Objects.requireNonNull(reason);

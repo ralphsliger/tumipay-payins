@@ -3,6 +3,7 @@ package com.tumipay.model.payin;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.tumipay.model.asset.AssetDeployment;
 import com.tumipay.model.exception.DomainRuleViolation;
 import com.tumipay.model.fixture.AssetDeploymentFixture;
 import com.tumipay.model.fixture.JournalEntryFixture;
@@ -14,6 +15,7 @@ import com.tumipay.model.ledger.LedgerInvariantViolation;
 import com.tumipay.model.ledger.LedgerPosting;
 import com.tumipay.model.ledger.PostingSide;
 import com.tumipay.model.money.MinorUnits;
+import com.tumipay.model.transfer.OnChainTransfer;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -30,11 +32,11 @@ class PayInSettlementTest {
 
   @Test
   void confirmedAndSettledComposeAsDistinctContiguousEffects() {
-    var transfer = OnChainTransferFixture.transfer(12);
-    var confirmed =
+    OnChainTransfer transfer = OnChainTransferFixture.transfer(12);
+    PayInChange confirmed =
         PayInFixture.awaiting()
             .observe(transfer, PayInFixture.safety(transfer), PayInFixture.PROCESSED_AT);
-    var settlement =
+    PayInChange settlement =
         confirmed
             .payIn()
             .recordSettlement(
@@ -42,7 +44,7 @@ class PayInSettlementTest {
                 PayInFixture.safety(transfer),
                 JournalEntryFixture.settlement(),
                 PayInFixture.PROCESSED_AT);
-    var composed = confirmed.andThen(settlement);
+    PayInChange composed = confirmed.andThen(settlement);
 
     assertThat(composed.transitions())
         .extracting(PayInTransition::state)
@@ -63,7 +65,7 @@ class PayInSettlementTest {
       value = PaymentSafety.Status.class,
       names = {"PENDING_OBSERVATIONS", "CONFLICTED", "REORGED"})
   void knownSafetyBarriersPreventCreditEvenAfterConfirmation(PaymentSafety.Status status) {
-    var transfer = OnChainTransferFixture.transfer(12);
+    OnChainTransfer transfer = OnChainTransferFixture.transfer(12);
 
     assertThatThrownBy(
             () ->
@@ -112,7 +114,7 @@ class PayInSettlementTest {
   @ParameterizedTest
   @MethodSource("foreignJournals")
   void wrongJournalCannotCreditOrRehydrateOrder(String mismatch, JournalEntry journal) {
-    var transfer = OnChainTransferFixture.transfer(12);
+    OnChainTransfer transfer = OnChainTransferFixture.transfer(12);
 
     assertThatThrownBy(
             () ->
@@ -133,23 +135,23 @@ class PayInSettlementTest {
   }
 
   static Stream<Arguments> foreignJournals() {
-    var original = JournalEntryFixture.settlement();
-    var amount = MinorUnits.parse("99000000");
-    var wrongAmount =
+    JournalEntry original = JournalEntryFixture.settlement();
+    MinorUnits amount = MinorUnits.parse("99000000");
+    List<LedgerPosting> wrongAmount =
         List.of(
             new LedgerPosting(JournalEntryFixture.custody(), PostingSide.DEBIT, amount),
             new LedgerPosting(JournalEntryFixture.liability(), PostingSide.CREDIT, amount));
-    var wrongMerchant =
+    LedgerAccount wrongMerchant =
         LedgerAccount.liability(
             JournalEntryFixture.liability().id(),
             FOREIGN_ID,
             AssetDeploymentFixture.ethereumUsdc());
-    var wrongOwner =
+    List<LedgerPosting> wrongOwner =
         List.of(
             JournalEntryFixture.postings().get(0),
             new LedgerPosting(wrongMerchant, PostingSide.CREDIT, original.amount()));
-    var deployment = AssetDeploymentFixture.ethereumUsdc();
-    var changedPrecision =
+    AssetDeployment deployment = AssetDeploymentFixture.ethereumUsdc();
+    AssetDeployment changedPrecision =
         new com.tumipay.model.asset.AssetDeployment(
             deployment.id(),
             deployment.assetCode(),
@@ -158,7 +160,7 @@ class PayInSettlementTest {
             2,
             18,
             deployment.maximumAmount());
-    var otherDeployment =
+    List<LedgerPosting> otherDeployment =
         List.of(
             new LedgerPosting(
                 LedgerAccount.custody(JournalEntryFixture.custody().id(), changedPrecision),
@@ -221,13 +223,13 @@ class PayInSettlementTest {
 
   @Test
   void currentCanonicalTransferMustStillBeConfirmedAndUnconflicted() {
-    var transfer = OnChainTransferFixture.transfer(12);
-    var conflict =
+    OnChainTransfer transfer = OnChainTransferFixture.transfer(12);
+    OnChainTransfer conflict =
         transfer.updateConfirmations(
             OnChainTransferFixture.withAmount(transfer.facts(), "99000000"),
             12,
             transfer.lastEventAt().plusSeconds(1));
-    for (var unsafe :
+    for (OnChainTransfer unsafe :
         List.of(
             OnChainTransferFixture.transfer(11),
             PayInFixture.reorganized(transfer).after(),
@@ -246,7 +248,7 @@ class PayInSettlementTest {
 
   @Test
   void settlementRequiresExplicitConfirmedStateAndMatchingTimestamp() {
-    var transfer = OnChainTransferFixture.transfer(12);
+    OnChainTransfer transfer = OnChainTransferFixture.transfer(12);
     assertThatThrownBy(
             () ->
                 PayInFixture.awaiting()
@@ -269,9 +271,9 @@ class PayInSettlementTest {
 
   @Test
   void duplicateSettlementAndExpiryHaveNoFinancialOrHistoryEffects() {
-    var transfer = OnChainTransferFixture.transfer(12);
-    var settled = PayInFixture.settled();
-    var replay =
+    OnChainTransfer transfer = OnChainTransferFixture.transfer(12);
+    PayIn settled = PayInFixture.settled();
+    PayInChange replay =
         settled.recordSettlement(
             transfer,
             PayInFixture.safety(transfer),
@@ -287,14 +289,15 @@ class PayInSettlementTest {
 
   @Test
   void financialRehydrationRequiresExactReferencedEntries() {
-    var snapshot = PayInFixture.settled().snapshot();
-    var original = JournalEntryFixture.settlement();
+    PayInSnapshot snapshot = PayInFixture.settled().snapshot();
+    JournalEntry original = JournalEntryFixture.settlement();
 
     assertThatThrownBy(() -> PayIn.restore(snapshot)).isInstanceOf(LedgerInvariantViolation.class);
     assertThat(PayIn.restore(snapshot, Optional.of(original), Optional.empty()).snapshot())
         .isEqualTo(snapshot);
-    var reversal = original.reverse(JournalEntryFixture.REVERSAL_ID, PayInFixture.PROCESSED_AT);
-    var reversed =
+    JournalEntry reversal =
+        original.reverse(JournalEntryFixture.REVERSAL_ID, PayInFixture.PROCESSED_AT);
+    PayInSnapshot reversed =
         PayInFixture.settled()
             .recordReversal(
                 PayInFixture.reorganized(OnChainTransferFixture.transfer(12)),
@@ -311,10 +314,11 @@ class PayInSettlementTest {
 
   @Test
   void unrelatedAddressCannotApplySettlementOrReversal() {
-    var created = PayInFixture.created();
-    var transfer = OnChainTransferFixture.transfer(12);
-    var original = JournalEntryFixture.settlement();
-    var reversal = original.reverse(JournalEntryFixture.REVERSAL_ID, PayInFixture.PROCESSED_AT);
+    PayIn created = PayInFixture.created();
+    OnChainTransfer transfer = OnChainTransferFixture.transfer(12);
+    JournalEntry original = JournalEntryFixture.settlement();
+    JournalEntry reversal =
+        original.reverse(JournalEntryFixture.REVERSAL_ID, PayInFixture.PROCESSED_AT);
 
     assertThatThrownBy(
             () ->

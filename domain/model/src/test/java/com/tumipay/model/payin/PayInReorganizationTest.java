@@ -7,9 +7,11 @@ import com.tumipay.model.exception.DomainRuleViolation;
 import com.tumipay.model.fixture.JournalEntryFixture;
 import com.tumipay.model.fixture.OnChainTransferFixture;
 import com.tumipay.model.fixture.PayInFixture;
+import com.tumipay.model.ledger.JournalEntry;
 import com.tumipay.model.ledger.LedgerInvariantViolation;
 import com.tumipay.model.transfer.OnChainTransfer;
 import com.tumipay.model.transfer.TransferChange;
+import com.tumipay.model.transfer.TransferFacts;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
@@ -17,20 +19,20 @@ class PayInReorganizationTest {
 
   @Test
   void terminalResetAndEligibleReplacementCanComposeWithoutDirectCandidateSwap() {
-    var original = OnChainTransferFixture.transfer(1);
-    var detected =
+    OnChainTransfer original = OnChainTransferFixture.transfer(1);
+    PayIn detected =
         PayInFixture.awaiting()
             .observe(original, PayInFixture.safety(original), PayInFixture.PROCESSED_AT)
             .payIn();
-    var reset =
+    PayInChange reset =
         detected.applyUncreditedReorganization(
             PayInFixture.reorganized(original), PayInFixture.PROCESSED_AT);
-    var replacement = PayInFixture.additionalTransfer();
-    var observation =
+    OnChainTransfer replacement = PayInFixture.additionalTransfer();
+    PayInChange observation =
         reset
             .payIn()
             .observe(replacement, PayInFixture.safety(replacement), PayInFixture.PROCESSED_AT);
-    var composed = reset.andThen(observation);
+    PayInChange composed = reset.andThen(observation);
 
     assertThat(composed.transitions())
         .extracting(PayInTransition::state)
@@ -40,12 +42,12 @@ class PayInReorganizationTest {
 
   @Test
   void uncreditedReorgResetsCandidateAndEmitsAwaitingThenExpiredAtomically() {
-    var transfer = OnChainTransferFixture.transfer(1);
-    var detected =
+    OnChainTransfer transfer = OnChainTransferFixture.transfer(1);
+    PayIn detected =
         PayInFixture.awaiting()
             .observe(transfer, PayInFixture.safety(transfer), PayInFixture.PROCESSED_AT)
             .payIn();
-    var result =
+    PayInChange result =
         detected.applyUncreditedReorganization(
             PayInFixture.reorganized(transfer), PayInFixture.EXPIRES_AT);
 
@@ -59,8 +61,8 @@ class PayInReorganizationTest {
 
   @Test
   void firstReorgBeforeDetectionStillProducesExpiredResetSequence() {
-    var expired = PayInFixture.awaiting().expire(PayInFixture.EXPIRES_AT).payIn();
-    var result =
+    PayIn expired = PayInFixture.awaiting().expire(PayInFixture.EXPIRES_AT).payIn();
+    PayInChange result =
         expired.applyUncreditedReorganization(
             PayInFixture.reorganized(OnChainTransferFixture.transfer(0)), PayInFixture.EXPIRES_AT);
 
@@ -71,7 +73,7 @@ class PayInReorganizationTest {
 
   @Test
   void alreadyAwaitingResetDoesNotCreateFakeHistory() {
-    var result =
+    PayInChange result =
         PayInFixture.awaiting()
             .applyUncreditedReorganization(
                 PayInFixture.reorganized(OnChainTransferFixture.transfer(0)),
@@ -83,13 +85,14 @@ class PayInReorganizationTest {
 
   @Test
   void independentHoldSurvivesUncreditedReorgEvenAfterDeadline() {
-    var facts = OnChainTransferFixture.withAmount(OnChainTransferFixture.facts(), "99000000");
-    var transfer = OnChainTransfer.detected(facts, 12, OnChainTransferFixture.EVENT_AT);
-    var held =
+    TransferFacts facts =
+        OnChainTransferFixture.withAmount(OnChainTransferFixture.facts(), "99000000");
+    OnChainTransfer transfer = OnChainTransfer.detected(facts, 12, OnChainTransferFixture.EVENT_AT);
+    PayIn held =
         PayInFixture.awaiting()
             .observe(transfer, PayInFixture.safety(transfer), PayInFixture.PROCESSED_AT)
             .payIn();
-    var result =
+    PayInChange result =
         held.applyUncreditedReorganization(
             PayInFixture.reorganized(transfer), PayInFixture.EXPIRES_AT);
 
@@ -102,19 +105,19 @@ class PayInReorganizationTest {
 
   @Test
   void replacementIsEligibleButUnrelatedOrDuplicateOldReorgCannotResetIt() {
-    var original = OnChainTransferFixture.transfer(1);
-    var detected =
+    OnChainTransfer original = OnChainTransferFixture.transfer(1);
+    PayIn detected =
         PayInFixture.awaiting()
             .observe(original, PayInFixture.safety(original), PayInFixture.PROCESSED_AT)
             .payIn();
-    var reorg = PayInFixture.reorganized(original);
-    var reset = detected.applyUncreditedReorganization(reorg, PayInFixture.PROCESSED_AT).payIn();
-    var replacement = PayInFixture.additionalTransfer();
-    var confirmed =
+    TransferChange reorg = PayInFixture.reorganized(original);
+    PayIn reset = detected.applyUncreditedReorganization(reorg, PayInFixture.PROCESSED_AT).payIn();
+    OnChainTransfer replacement = PayInFixture.additionalTransfer();
+    PayIn confirmed =
         reset
             .observe(replacement, PayInFixture.safety(replacement), PayInFixture.PROCESSED_AT)
             .payIn();
-    var replay = new TransferChange(reorg.after(), reorg.after());
+    TransferChange replay = new TransferChange(reorg.after(), reorg.after());
 
     assertThat(confirmed.state()).isEqualTo(PayInState.CONFIRMED);
     assertThat(
@@ -137,11 +140,11 @@ class PayInReorganizationTest {
 
   @Test
   void extraTransferNeverReversesValidCreditEvenWhenExtraReorgs() {
-    var settled = PayInFixture.settled();
-    var extra = PayInFixture.additionalTransfer();
-    var held =
+    PayIn settled = PayInFixture.settled();
+    OnChainTransfer extra = PayInFixture.additionalTransfer();
+    PayIn held =
         settled.observe(extra, PayInFixture.safety(extra), PayInFixture.PROCESSED_AT).payIn();
-    var result =
+    PayInChange result =
         held.applyUncreditedReorganization(
             PayInFixture.reorganized(extra), PayInFixture.PROCESSED_AT);
 
@@ -153,16 +156,18 @@ class PayInReorganizationTest {
 
   @Test
   void creditedReorgRequiresReversalAndRetainsLifetimeReference() {
-    var transfer = OnChainTransferFixture.transfer(12);
-    var settled = PayInFixture.settled();
-    var reorg = PayInFixture.reorganized(transfer);
-    var original = JournalEntryFixture.settlement();
-    var reversal = original.reverse(JournalEntryFixture.REVERSAL_ID, PayInFixture.PROCESSED_AT);
+    OnChainTransfer transfer = OnChainTransferFixture.transfer(12);
+    PayIn settled = PayInFixture.settled();
+    TransferChange reorg = PayInFixture.reorganized(transfer);
+    JournalEntry original = JournalEntryFixture.settlement();
+    JournalEntry reversal =
+        original.reverse(JournalEntryFixture.REVERSAL_ID, PayInFixture.PROCESSED_AT);
 
     assertThatThrownBy(
             () -> settled.applyUncreditedReorganization(reorg, PayInFixture.PROCESSED_AT))
         .isInstanceOf(DomainRuleViolation.class);
-    var result = settled.recordReversal(reorg, original, reversal, PayInFixture.PROCESSED_AT);
+    PayInChange result =
+        settled.recordReversal(reorg, original, reversal, PayInFixture.PROCESSED_AT);
     assertThat(result.journal()).contains(reversal);
     assertThat(result.payIn().state()).isEqualTo(PayInState.ON_HOLD);
     assertThat(result.payIn().snapshot().settlement().orElseThrow().entryId())
@@ -184,21 +189,22 @@ class PayInReorganizationTest {
 
   @Test
   void creditedReorgCompensatesWhileAlreadyHeldAndDespiteCanonicalConflict() {
-    var extra = PayInFixture.additionalTransfer();
-    var held =
+    OnChainTransfer extra = PayInFixture.additionalTransfer();
+    PayIn held =
         PayInFixture.settled()
             .observe(extra, PayInFixture.safety(extra), PayInFixture.PROCESSED_AT)
             .payIn();
-    var transfer = OnChainTransferFixture.transfer(12);
-    var conflicting =
+    OnChainTransfer transfer = OnChainTransferFixture.transfer(12);
+    OnChainTransfer conflicting =
         transfer.updateConfirmations(
             OnChainTransferFixture.withAmount(transfer.facts(), "99000000"),
             12,
             transfer.lastEventAt().plusSeconds(1));
-    var reorg = PayInFixture.reorganized(conflicting);
-    var original = JournalEntryFixture.settlement();
-    var reversal = original.reverse(JournalEntryFixture.REVERSAL_ID, PayInFixture.PROCESSED_AT);
-    var result = held.recordReversal(reorg, original, reversal, PayInFixture.PROCESSED_AT);
+    TransferChange reorg = PayInFixture.reorganized(conflicting);
+    JournalEntry original = JournalEntryFixture.settlement();
+    JournalEntry reversal =
+        original.reverse(JournalEntryFixture.REVERSAL_ID, PayInFixture.PROCESSED_AT);
+    PayInChange result = held.recordReversal(reorg, original, reversal, PayInFixture.PROCESSED_AT);
 
     assertThat(result.transitions())
         .singleElement()
@@ -215,16 +221,17 @@ class PayInReorganizationTest {
 
   @Test
   void mismatchingFactsReorgOnlyQuarantinesAndCannotReverseSettlement() {
-    var transfer = OnChainTransferFixture.transfer(12);
-    var ambiguous =
+    OnChainTransfer transfer = OnChainTransferFixture.transfer(12);
+    TransferChange ambiguous =
         new TransferChange(
             transfer,
             transfer.reorganize(
                 OnChainTransferFixture.withAmount(transfer.facts(), "99000000"),
                 transfer.lastEventAt().plusSeconds(1)));
-    var settled = PayInFixture.settled();
-    var original = JournalEntryFixture.settlement();
-    var reversal = original.reverse(JournalEntryFixture.REVERSAL_ID, PayInFixture.PROCESSED_AT);
+    PayIn settled = PayInFixture.settled();
+    JournalEntry original = JournalEntryFixture.settlement();
+    JournalEntry reversal =
+        original.reverse(JournalEntryFixture.REVERSAL_ID, PayInFixture.PROCESSED_AT);
 
     assertThat(
             settled
@@ -239,9 +246,10 @@ class PayInReorganizationTest {
 
   @Test
   void reversalNeverPermitsAutomaticResettlementWithReplacement() {
-    var original = JournalEntryFixture.settlement();
-    var reversal = original.reverse(JournalEntryFixture.REVERSAL_ID, PayInFixture.PROCESSED_AT);
-    var held =
+    JournalEntry original = JournalEntryFixture.settlement();
+    JournalEntry reversal =
+        original.reverse(JournalEntryFixture.REVERSAL_ID, PayInFixture.PROCESSED_AT);
+    PayIn held =
         PayInFixture.settled()
             .recordReversal(
                 PayInFixture.reorganized(OnChainTransferFixture.transfer(12)),
@@ -249,8 +257,8 @@ class PayInReorganizationTest {
                 reversal,
                 PayInFixture.PROCESSED_AT)
             .payIn();
-    var replacement = PayInFixture.additionalTransfer();
-    var replacementJournal =
+    OnChainTransfer replacement = PayInFixture.additionalTransfer();
+    JournalEntry replacementJournal =
         com.tumipay.model.ledger.JournalEntry.settlement(
             original.id(),
             original.payInId(),

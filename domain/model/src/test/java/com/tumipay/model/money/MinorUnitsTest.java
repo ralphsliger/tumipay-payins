@@ -14,7 +14,7 @@ class MinorUnitsTest {
 
   @Test
   void shouldPreserveEveryDigitAtTheUint256Boundary() {
-    var amount = MinorUnits.parse(MinorUnits.MAX_VALUE.toString());
+    MinorUnits amount = MinorUnits.parse(MinorUnits.MAX_VALUE.toString());
 
     assertThat(amount.value()).isEqualTo(BigInteger.TWO.pow(256).subtract(BigInteger.ONE));
     assertThat(amount.asString()).isEqualTo(MinorUnits.MAX_VALUE.toString());
@@ -29,7 +29,7 @@ class MinorUnitsTest {
 
   @Test
   void shouldRejectOverflowRatherThanRoundOrTruncate() {
-    var overflow = MinorUnits.MAX_VALUE.add(BigInteger.ONE);
+    BigInteger overflow = MinorUnits.MAX_VALUE.add(BigInteger.ONE);
 
     assertThatThrownBy(() -> new MinorUnits(overflow)).isInstanceOf(DomainRuleViolation.class);
     assertThatThrownBy(() -> MinorUnits.parse(overflow.toString()))

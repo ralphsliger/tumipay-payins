@@ -7,6 +7,7 @@ import com.tumipay.model.fixture.OnChainTransferFixture;
 import com.tumipay.model.fixture.PayInFixture;
 import com.tumipay.model.ledger.JournalEntry;
 import com.tumipay.model.payin.PayIn;
+import com.tumipay.model.payin.PayInChange;
 import com.tumipay.model.payin.PayInSnapshot;
 import com.tumipay.model.payin.PayInTerms;
 import com.tumipay.model.transfer.OnChainTransfer;
@@ -19,8 +20,8 @@ class TimestampPrecisionTest {
 
   @Test
   void canonicalizationTruncatesWithoutRoundingAcrossDeadline() {
-    var timestamp = Instant.parse("2026-12-18T12:29:59.999999999Z");
-    var canonical = Instant.parse("2026-12-18T12:29:59.999999Z");
+    Instant timestamp = Instant.parse("2026-12-18T12:29:59.999999999Z");
+    Instant canonical = Instant.parse("2026-12-18T12:29:59.999999Z");
 
     assertThat(TimestampPrecision.canonical(timestamp)).isEqualTo(canonical);
     assertThat(TimestampPrecision.canonical(canonical)).isEqualTo(canonical);
@@ -29,8 +30,8 @@ class TimestampPrecisionTest {
 
   @Test
   void nanosecondFactsMatchStoredMicrosecondsOnReplay() {
-    var facts = OnChainTransferFixture.facts();
-    var raw =
+    TransferFacts facts = OnChainTransferFixture.facts();
+    TransferFacts raw =
         new TransferFacts(
             facts.identity(),
             facts.deployment(),
@@ -39,10 +40,11 @@ class TimestampPrecisionTest {
             facts.amount(),
             facts.blockNumber(),
             facts.occurredAt().plusNanos(999));
-    var rawTransfer =
+    OnChainTransfer rawTransfer =
         OnChainTransfer.detected(raw, 12, OnChainTransferFixture.EVENT_AT.plusNanos(999));
-    var storedTransfer = OnChainTransfer.detected(facts, 12, OnChainTransferFixture.EVENT_AT);
-    var replay = storedTransfer.updateConfirmations(raw, 12, rawTransfer.lastEventAt());
+    OnChainTransfer storedTransfer =
+        OnChainTransfer.detected(facts, 12, OnChainTransferFixture.EVENT_AT);
+    OnChainTransfer replay = storedTransfer.updateConfirmations(raw, 12, rawTransfer.lastEventAt());
 
     assertThat(raw.matches(facts)).isTrue();
     assertThat(rawTransfer.lastEventAt()).isEqualTo(storedTransfer.lastEventAt());
@@ -52,8 +54,8 @@ class TimestampPrecisionTest {
 
   @Test
   void orderHistoryAndJournalShareOneCanonicalProcessingTime() {
-    var original = PayInFixture.terms();
-    var terms =
+    PayInTerms original = PayInFixture.terms();
+    PayInTerms terms =
         new PayInTerms(
             original.merchantId(),
             original.clientOrderId(),
@@ -61,9 +63,9 @@ class TimestampPrecisionTest {
             original.expectedAmount(),
             original.createdAt().plusNanos(999),
             original.expiresAt().plusNanos(999));
-    var creation = PayIn.create(JournalEntryFixture.PAY_IN_ID, terms);
-    var snapshot = creation.payIn().snapshot();
-    var restored =
+    PayInChange creation = PayIn.create(JournalEntryFixture.PAY_IN_ID, terms);
+    PayInSnapshot snapshot = creation.payIn().snapshot();
+    PayIn restored =
         PayIn.restore(
             new PayInSnapshot(
                 snapshot.id(),
@@ -75,8 +77,8 @@ class TimestampPrecisionTest {
                 snapshot.settlement(),
                 snapshot.sequence(),
                 snapshot.changedAt().plusNanos(999)));
-    var template = JournalEntryFixture.settlement();
-    var journal =
+    JournalEntry template = JournalEntryFixture.settlement();
+    JournalEntry journal =
         JournalEntry.settlement(
             template.id(),
             template.payInId(),
@@ -84,8 +86,8 @@ class TimestampPrecisionTest {
             template.amount(),
             template.postings(),
             template.recordedAt().plusNanos(999));
-    var transfer = OnChainTransferFixture.transfer(12);
-    var booked =
+    OnChainTransfer transfer = OnChainTransferFixture.transfer(12);
+    PayInChange booked =
         PayInFixture.confirmed()
             .recordSettlement(
                 transfer,

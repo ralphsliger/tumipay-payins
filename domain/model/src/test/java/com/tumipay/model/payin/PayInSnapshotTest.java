@@ -8,7 +8,9 @@ import com.tumipay.model.fixture.AssetDeploymentFixture;
 import com.tumipay.model.fixture.JournalEntryFixture;
 import com.tumipay.model.fixture.OnChainTransferFixture;
 import com.tumipay.model.fixture.PayInFixture;
+import com.tumipay.model.ledger.JournalEntry;
 import com.tumipay.model.ledger.LedgerInvariantViolation;
+import com.tumipay.model.transfer.OnChainTransfer;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -193,8 +195,9 @@ class PayInSnapshotTest {
 
   @Test
   void settledSnapshotCannotPointAtReversedOrForeignCandidate() {
-    var settled = PayInFixture.settled().snapshot();
-    var reversed = settled.settlement().orElseThrow().reversedBy(JournalEntryFixture.REVERSAL_ID);
+    PayInSnapshot settled = PayInFixture.settled().snapshot();
+    SettlementReference reversed =
+        settled.settlement().orElseThrow().reversedBy(JournalEntryFixture.REVERSAL_ID);
     assertThatThrownBy(
             () ->
                 new PayInSnapshot(
@@ -225,8 +228,8 @@ class PayInSnapshotTest {
 
   @Test
   void restorationRejectsWrongJournalIdentityAndUnreferencedExtraEntry() {
-    var original = JournalEntryFixture.settlement();
-    var alien =
+    JournalEntry original = JournalEntryFixture.settlement();
+    JournalEntry alien =
         com.tumipay.model.ledger.JournalEntry.settlement(
             UUID.fromString("77777777-7777-4777-8777-777777777777"),
             original.payInId(),
@@ -248,20 +251,20 @@ class PayInSnapshotTest {
 
   @Test
   void settlementReferenceCannotReverseItselfOrBeReversedTwice() {
-    var reference =
+    SettlementReference reference =
         new SettlementReference(
             JournalEntryFixture.ENTRY_ID, OnChainTransferFixture.identity(), Optional.empty());
     assertThatThrownBy(() -> reference.reversedBy(JournalEntryFixture.ENTRY_ID))
         .isInstanceOf(DomainRuleViolation.class);
-    var reversed = reference.reversedBy(JournalEntryFixture.REVERSAL_ID);
+    SettlementReference reversed = reference.reversedBy(JournalEntryFixture.REVERSAL_ID);
     assertThatThrownBy(() -> reversed.reversedBy(JournalEntryFixture.REVERSAL_ID))
         .isInstanceOf(DomainRuleViolation.class);
   }
 
   @Test
   void historyOverflowFailsClosedWithoutWrappingOrMutatingOrder() {
-    var original = PayInFixture.confirmed().snapshot();
-    var exhausted =
+    PayInSnapshot original = PayInFixture.confirmed().snapshot();
+    PayIn exhausted =
         PayIn.restore(
             new PayInSnapshot(
                 original.id(),
@@ -273,7 +276,7 @@ class PayInSnapshotTest {
                 original.settlement(),
                 Long.MAX_VALUE,
                 original.changedAt()));
-    var transfer = OnChainTransferFixture.transfer(12);
+    OnChainTransfer transfer = OnChainTransferFixture.transfer(12);
     assertThatThrownBy(
             () ->
                 exhausted.recordSettlement(

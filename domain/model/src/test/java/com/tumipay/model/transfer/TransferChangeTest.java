@@ -11,8 +11,8 @@ class TransferChangeTest {
 
   @Test
   void shouldDistinguishNewReorganizationFromReplay() {
-    var before = OnChainTransferFixture.transfer(12);
-    var after = before.reorganize(before.facts(), before.lastEventAt().plusSeconds(1));
+    OnChainTransfer before = OnChainTransferFixture.transfer(12);
+    OnChainTransfer after = before.reorganize(before.facts(), before.lastEventAt().plusSeconds(1));
 
     assertThat(new TransferChange(before, after).becameReorganized()).isTrue();
     assertThat(new TransferChange(after, after).becameReorganized()).isFalse();
@@ -20,8 +20,8 @@ class TransferChangeTest {
 
   @Test
   void shouldRejectResurrectionOfTerminalIdentity() {
-    var live = OnChainTransferFixture.transfer(12);
-    var reorganized = live.reorganize(live.facts(), live.lastEventAt());
+    OnChainTransfer live = OnChainTransferFixture.transfer(12);
+    OnChainTransfer reorganized = live.reorganize(live.facts(), live.lastEventAt());
 
     assertThatThrownBy(() -> new TransferChange(reorganized, live))
         .isInstanceOf(DomainRuleViolation.class);
@@ -29,8 +29,8 @@ class TransferChangeTest {
 
   @Test
   void shouldRejectChangedOriginalFacts() {
-    var before = OnChainTransferFixture.transfer(12);
-    var other =
+    OnChainTransfer before = OnChainTransferFixture.transfer(12);
+    OnChainTransfer other =
         OnChainTransfer.detected(
             OnChainTransferFixture.withAmount(before.facts(), "99000000"),
             12,

@@ -16,7 +16,7 @@ class OnChainTransferTest {
   @CsvSource({"false,false", "false,true", "true,false", "true,true"})
   void shouldRestoreCanonicalFlagsWithoutInventingObservations(
       boolean reorganized, boolean conflicting) {
-    var restored =
+    OnChainTransfer restored =
         OnChainTransfer.restore(
             OnChainTransferFixture.facts(),
             12,
@@ -35,8 +35,8 @@ class OnChainTransferTest {
 
   @Test
   void shouldRestoreTerminalConflictedStateAndPreserveMonotonicChangeRules() {
-    var original = OnChainTransferFixture.transfer(12);
-    var restored =
+    OnChainTransfer original = OnChainTransferFixture.transfer(12);
+    OnChainTransfer restored =
         OnChainTransfer.restore(original.facts(), 12, original.lastEventAt(), true, true);
 
     assertThat(new TransferChange(original, restored).becameReorganized()).isTrue();
@@ -72,8 +72,8 @@ class OnChainTransferTest {
 
   @Test
   void shouldConfirmOnlyAtItsOwnNetworkThreshold() {
-    var transfer = OnChainTransferFixture.transfer(11);
-    var confirmed =
+    OnChainTransfer transfer = OnChainTransferFixture.transfer(11);
+    OnChainTransfer confirmed =
         transfer.updateConfirmations(
             transfer.facts(), 12, OnChainTransferFixture.EVENT_AT.plusSeconds(1));
 
@@ -85,9 +85,9 @@ class OnChainTransferTest {
 
   @Test
   void shouldIgnoreOlderMatchingDetectionAfterConfirmations() {
-    var transfer = OnChainTransferFixture.transfer(12);
+    OnChainTransfer transfer = OnChainTransferFixture.transfer(12);
 
-    var result =
+    OnChainTransfer result =
         transfer.updateConfirmations(
             transfer.facts(), 0, OnChainTransferFixture.EVENT_AT.minusSeconds(1));
 
@@ -97,9 +97,9 @@ class OnChainTransferTest {
 
   @Test
   void shouldQuarantineNewerUnexplainedConfirmationDecrease() {
-    var transfer = OnChainTransferFixture.transfer(12);
+    OnChainTransfer transfer = OnChainTransferFixture.transfer(12);
 
-    var result =
+    OnChainTransfer result =
         transfer.updateConfirmations(
             transfer.facts(), 11, OnChainTransferFixture.EVENT_AT.plusSeconds(1));
 
@@ -110,7 +110,7 @@ class OnChainTransferTest {
 
   @Test
   void shouldQuarantineEqualTimeIncompatibleCounts() {
-    var transfer = OnChainTransferFixture.transfer(2);
+    OnChainTransfer transfer = OnChainTransferFixture.transfer(2);
 
     assertThat(
             transfer
@@ -121,10 +121,11 @@ class OnChainTransferTest {
 
   @Test
   void shouldNeverReplaceConflictingOriginalFacts() {
-    var transfer = OnChainTransferFixture.transfer(2);
-    var conflictingFacts = OnChainTransferFixture.withAmount(transfer.facts(), "99000000");
+    OnChainTransfer transfer = OnChainTransferFixture.transfer(2);
+    TransferFacts conflictingFacts =
+        OnChainTransferFixture.withAmount(transfer.facts(), "99000000");
 
-    var result =
+    OnChainTransfer result =
         transfer.updateConfirmations(
             conflictingFacts, 12, OnChainTransferFixture.EVENT_AT.plusSeconds(1));
 
@@ -135,11 +136,11 @@ class OnChainTransferTest {
 
   @Test
   void shouldKeepReorganizationTerminalDespiteLaterConfirmations() {
-    var transfer = OnChainTransferFixture.transfer(12);
-    var reorganized =
+    OnChainTransfer transfer = OnChainTransferFixture.transfer(12);
+    OnChainTransfer reorganized =
         transfer.reorganize(transfer.facts(), OnChainTransferFixture.EVENT_AT.plusSeconds(1));
 
-    var replay =
+    OnChainTransfer replay =
         reorganized.updateConfirmations(
             transfer.facts(), 1000, OnChainTransferFixture.EVENT_AT.plusSeconds(2));
 
@@ -150,8 +151,8 @@ class OnChainTransferTest {
 
   @Test
   void shouldRegisterReorganizationBeforeDetectionAndIgnoreDuplicates() {
-    var facts = OnChainTransferFixture.facts();
-    var tombstone =
+    TransferFacts facts = OnChainTransferFixture.facts();
+    OnChainTransfer tombstone =
         OnChainTransfer.detected(facts, 0, OnChainTransferFixture.EVENT_AT)
             .reorganize(facts, OnChainTransferFixture.EVENT_AT);
 
@@ -161,9 +162,9 @@ class OnChainTransferTest {
 
   @Test
   void shouldAcceptAuthoritativeOlderReorganizationWithoutRegressingWatermark() {
-    var transfer = OnChainTransferFixture.transfer(12);
+    OnChainTransfer transfer = OnChainTransferFixture.transfer(12);
 
-    var result =
+    OnChainTransfer result =
         transfer.reorganize(transfer.facts(), OnChainTransferFixture.EVENT_AT.minusSeconds(1));
 
     assertThat(result.isReorganized()).isTrue();
@@ -172,9 +173,9 @@ class OnChainTransferTest {
 
   @Test
   void shouldTreatMismatchedReorganizationAsConflictNotAuthoritativeRemoval() {
-    var transfer = OnChainTransferFixture.transfer(12);
+    OnChainTransfer transfer = OnChainTransferFixture.transfer(12);
 
-    var result =
+    OnChainTransfer result =
         transfer.reorganize(
             OnChainTransferFixture.withAmount(transfer.facts(), "101000000"),
             OnChainTransferFixture.EVENT_AT.plusSeconds(1));
@@ -185,8 +186,8 @@ class OnChainTransferTest {
 
   @Test
   void shouldRejectObservationsForAnotherIdentityWithoutChangingOriginal() {
-    var transfer = OnChainTransferFixture.transfer(2);
-    var other =
+    OnChainTransfer transfer = OnChainTransferFixture.transfer(2);
+    TransferFacts other =
         OnChainTransferFixture.withIdentity(
             transfer.facts(), TransferIdentity.evm("ETHEREUM", "0x" + "b".repeat(64), 0));
 
@@ -200,7 +201,7 @@ class OnChainTransferTest {
 
   @Test
   void shouldRejectNegativeCountsAndEmissionBeforeOccurrence() {
-    var facts = OnChainTransferFixture.facts();
+    TransferFacts facts = OnChainTransferFixture.facts();
 
     assertThatThrownBy(() -> OnChainTransfer.detected(facts, -1, OnChainTransferFixture.EVENT_AT))
         .isInstanceOf(DomainRuleViolation.class);
@@ -210,7 +211,7 @@ class OnChainTransferTest {
 
   @Test
   void shouldDeduplicateIdenticalObservationsAndAdvanceMatchingWatermarks() {
-    var transfer = OnChainTransferFixture.transfer(12);
+    OnChainTransfer transfer = OnChainTransferFixture.transfer(12);
 
     assertThat(transfer.updateConfirmations(transfer.facts(), 12, transfer.lastEventAt()))
         .isSameAs(transfer);

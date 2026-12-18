@@ -3,6 +3,7 @@ package com.tumipay.model.payin;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.tumipay.model.asset.AssetDeployment;
 import com.tumipay.model.exception.DomainRuleViolation;
 import com.tumipay.model.fixture.AssetDeploymentFixture;
 import com.tumipay.model.fixture.JournalEntryFixture;
@@ -22,7 +23,7 @@ class PayInLifecycleTest {
 
   @Test
   void creationEmitsOnlyInitialHistoryWithoutAccounting() {
-    var change = PayIn.create(JournalEntryFixture.PAY_IN_ID, PayInFixture.terms());
+    PayInChange change = PayIn.create(JournalEntryFixture.PAY_IN_ID, PayInFixture.terms());
 
     assertThat(change.before()).isEmpty();
     assertThat(change.payIn().state()).isEqualTo(PayInState.CREATED);
@@ -39,8 +40,8 @@ class PayInLifecycleTest {
 
   @Test
   void addressAttachmentIsImmutableAndReplaysWithoutHistory() {
-    var created = PayInFixture.created();
-    var attached = created.attachAddress(PayInFixture.address(), PayInFixture.PROCESSED_AT);
+    PayIn created = PayInFixture.created();
+    PayInChange attached = created.attachAddress(PayInFixture.address(), PayInFixture.PROCESSED_AT);
 
     assertThat(created.state()).isEqualTo(PayInState.CREATED);
     assertThat(attached.payIn().state()).isEqualTo(PayInState.AWAITING_PAYMENT);
@@ -51,7 +52,7 @@ class PayInLifecycleTest {
                 .attachAddress(PayInFixture.address(), PayInFixture.PROCESSED_AT)
                 .transitions())
         .isEmpty();
-    var foreign =
+    DepositAddress foreign =
         new DepositAddress(
             JournalEntryFixture.PAY_IN_ID,
             "SIMULATED_CUSTODY",
@@ -62,12 +63,12 @@ class PayInLifecycleTest {
 
   @Test
   void addressForAnotherOrderOrNetworkIsRejected() {
-    var foreign =
+    DepositAddress foreign =
         new DepositAddress(
             UUID.fromString("77777777-7777-4777-8777-777777777777"),
             "SIMULATED_CUSTODY",
             OnChainTransferFixture.destination());
-    var wrongNetwork =
+    DepositAddress wrongNetwork =
         new DepositAddress(
             JournalEntryFixture.PAY_IN_ID,
             "SIMULATED_CUSTODY",
@@ -83,10 +84,10 @@ class PayInLifecycleTest {
 
   @Test
   void lateAddressAttachmentNeverRevivesExpiredInstructions() {
-    var atDeadline =
+    PayInChange atDeadline =
         PayInFixture.created().attachAddress(PayInFixture.address(), PayInFixture.EXPIRES_AT);
-    var expired = PayInFixture.created().expire(PayInFixture.EXPIRES_AT).payIn();
-    var attached = expired.attachAddress(PayInFixture.address(), PayInFixture.EXPIRES_AT);
+    PayIn expired = PayInFixture.created().expire(PayInFixture.EXPIRES_AT).payIn();
+    PayInChange attached = expired.attachAddress(PayInFixture.address(), PayInFixture.EXPIRES_AT);
 
     assertThat(atDeadline.payIn().state()).isEqualTo(PayInState.EXPIRED);
     assertThat(atDeadline.transitions())
@@ -100,10 +101,10 @@ class PayInLifecycleTest {
 
   @Test
   void expiryIsExactAndIdempotent() {
-    var awaiting = PayInFixture.awaiting();
+    PayIn awaiting = PayInFixture.awaiting();
 
     assertThat(awaiting.expire(PayInFixture.EXPIRES_AT.minusNanos(1)).transitions()).isEmpty();
-    var expired = awaiting.expire(PayInFixture.EXPIRES_AT);
+    PayInChange expired = awaiting.expire(PayInFixture.EXPIRES_AT);
     assertThat(expired.payIn().state()).isEqualTo(PayInState.EXPIRED);
     assertThat(expired.payIn().expire(PayInFixture.EXPIRES_AT.plusSeconds(1)).transitions())
         .isEmpty();
@@ -111,11 +112,11 @@ class PayInLifecycleTest {
 
   @Test
   void exactTransferWaitsForSnapshotThresholdAndNeverExpiresWhileDetected() {
-    var transfer = OnChainTransferFixture.transfer(11);
-    var detected =
+    OnChainTransfer transfer = OnChainTransferFixture.transfer(11);
+    PayInChange detected =
         PayInFixture.awaiting()
             .observe(transfer, PayInFixture.safety(transfer), PayInFixture.PROCESSED_AT);
-    var increased =
+    OnChainTransfer increased =
         transfer.updateConfirmations(transfer.facts(), 12, transfer.lastEventAt().plusSeconds(1));
 
     assertThat(detected.payIn().state()).isEqualTo(PayInState.DETECTED);
@@ -132,8 +133,8 @@ class PayInLifecycleTest {
 
   @Test
   void thresholdCanArriveFirstAndDuplicateConfirmationAddsNoHistory() {
-    var transfer = OnChainTransferFixture.transfer(12);
-    var confirmed =
+    OnChainTransfer transfer = OnChainTransferFixture.transfer(12);
+    PayInChange confirmed =
         PayInFixture.awaiting()
             .observe(transfer, PayInFixture.safety(transfer), PayInFixture.PROCESSED_AT);
 
@@ -150,8 +151,8 @@ class PayInLifecycleTest {
 
   @Test
   void pendingAcceptedObservationsAllowConfirmationButDeferAccounting() {
-    var transfer = OnChainTransferFixture.transfer(12);
-    var deferred =
+    OnChainTransfer transfer = OnChainTransferFixture.transfer(12);
+    PayInChange deferred =
         PayInFixture.awaiting()
             .observe(
                 transfer,
@@ -160,12 +161,12 @@ class PayInLifecycleTest {
 
     assertThat(deferred.payIn().state()).isEqualTo(PayInState.CONFIRMED);
     assertThat(deferred.journal()).isEmpty();
-    var benignFold =
+    PayInChange benignFold =
         deferred
             .payIn()
             .observe(transfer, PayInFixture.safety(transfer), PayInFixture.PROCESSED_AT);
     assertThat(benignFold.changesSnapshot()).isFalse();
-    var settlement =
+    PayInChange settlement =
         benignFold
             .payIn()
             .recordSettlement(
@@ -178,8 +179,8 @@ class PayInLifecycleTest {
 
   @Test
   void acceptedConflictQuarantinesWithoutAccounting() {
-    var transfer = OnChainTransferFixture.transfer(12);
-    var held =
+    OnChainTransfer transfer = OnChainTransferFixture.transfer(12);
+    PayInChange held =
         PayInFixture.awaiting()
             .observe(
                 transfer,
@@ -193,9 +194,9 @@ class PayInLifecycleTest {
 
   @Test
   void delayedOnTimePaymentRemainsEligibleAfterExpiry() {
-    var expired = PayInFixture.awaiting().expire(PayInFixture.EXPIRES_AT).payIn();
-    var transfer = OnChainTransferFixture.transfer(12);
-    var recovered =
+    PayIn expired = PayInFixture.awaiting().expire(PayInFixture.EXPIRES_AT).payIn();
+    OnChainTransfer transfer = OnChainTransferFixture.transfer(12);
+    PayInChange recovered =
         expired.observe(
             transfer, PayInFixture.safety(transfer), PayInFixture.EXPIRES_AT.plusSeconds(60));
 
@@ -205,9 +206,9 @@ class PayInLifecycleTest {
   @ParameterizedTest
   @CsvSource({"99000000,UNDERPAYMENT", "101000000,OVERPAYMENT"})
   void nonExactAmountsAreNeverPartiallyCredited(String amount, HoldReason reason) {
-    var facts = OnChainTransferFixture.withAmount(OnChainTransferFixture.facts(), amount);
-    var transfer = OnChainTransfer.detected(facts, 20, OnChainTransferFixture.EVENT_AT);
-    var result =
+    TransferFacts facts = OnChainTransferFixture.withAmount(OnChainTransferFixture.facts(), amount);
+    OnChainTransfer transfer = OnChainTransfer.detected(facts, 20, OnChainTransferFixture.EVENT_AT);
+    PayInChange result =
         PayInFixture.awaiting()
             .observe(transfer, PayInFixture.safety(transfer), PayInFixture.PROCESSED_AT);
 
@@ -217,8 +218,8 @@ class PayInLifecycleTest {
 
   @Test
   void deadlineEqualityIsLateButCreationEqualityIsEligible() {
-    var late = PayInFixture.occurredAt(PayInFixture.EXPIRES_AT);
-    var earliest = PayInFixture.occurredAt(PayInFixture.CREATED_AT);
+    OnChainTransfer late = PayInFixture.occurredAt(PayInFixture.EXPIRES_AT);
+    OnChainTransfer earliest = PayInFixture.occurredAt(PayInFixture.CREATED_AT);
 
     assertThat(
             PayInFixture.awaiting()
@@ -236,7 +237,7 @@ class PayInLifecycleTest {
 
   @Test
   void beforeCreationObservationIsQuarantined() {
-    var transfer = PayInFixture.occurredAt(PayInFixture.CREATED_AT.minusNanos(1));
+    OnChainTransfer transfer = PayInFixture.occurredAt(PayInFixture.CREATED_AT.minusNanos(1));
 
     assertThat(
             PayInFixture.awaiting()
@@ -248,9 +249,9 @@ class PayInLifecycleTest {
 
   @Test
   void wrongTokenAtOwnedAddressIsQuarantinedButForeignAddressIsRejected() {
-    var original = OnChainTransferFixture.facts();
-    var deployment = AssetDeploymentFixture.ethereumUsdc();
-    var wrongToken =
+    TransferFacts original = OnChainTransferFixture.facts();
+    AssetDeployment deployment = AssetDeploymentFixture.ethereumUsdc();
+    AssetDeployment wrongToken =
         new com.tumipay.model.asset.AssetDeployment(
             UUID.fromString("77777777-7777-4777-8777-777777777777"),
             "USDT",
@@ -259,7 +260,7 @@ class PayInLifecycleTest {
             1,
             6,
             deployment.maximumAmount());
-    var facts =
+    TransferFacts facts =
         new TransferFacts(
             original.identity(),
             wrongToken,
@@ -268,8 +269,8 @@ class PayInLifecycleTest {
             original.amount(),
             original.blockNumber(),
             original.occurredAt());
-    var transfer = OnChainTransfer.detected(facts, 12, OnChainTransferFixture.EVENT_AT);
-    var foreignFacts =
+    OnChainTransfer transfer = OnChainTransfer.detected(facts, 12, OnChainTransferFixture.EVENT_AT);
+    TransferFacts foreignFacts =
         new TransferFacts(
             original.identity(),
             original.deployment(),
@@ -278,7 +279,8 @@ class PayInLifecycleTest {
             original.amount(),
             original.blockNumber(),
             original.occurredAt());
-    var foreign = OnChainTransfer.detected(foreignFacts, 12, OnChainTransferFixture.EVENT_AT);
+    OnChainTransfer foreign =
+        OnChainTransfer.detected(foreignFacts, 12, OnChainTransferFixture.EVENT_AT);
 
     assertThat(
             PayInFixture.awaiting()
@@ -295,13 +297,13 @@ class PayInLifecycleTest {
 
   @Test
   void distinctTransfersNeverAggregateAndHoldCannotBeReleasedByConfirmation() {
-    var first = OnChainTransferFixture.transfer(1);
-    var second = PayInFixture.additionalTransfer();
-    var detected =
+    OnChainTransfer first = OnChainTransferFixture.transfer(1);
+    OnChainTransfer second = PayInFixture.additionalTransfer();
+    PayIn detected =
         PayInFixture.awaiting()
             .observe(first, PayInFixture.safety(first), PayInFixture.PROCESSED_AT)
             .payIn();
-    var held =
+    PayIn held =
         detected.observe(second, PayInFixture.safety(second), PayInFixture.PROCESSED_AT).payIn();
 
     assertThat(held.holdReasons()).isEqualTo(Set.of(HoldReason.MULTIPLE_TRANSFERS));
@@ -319,8 +321,8 @@ class PayInLifecycleTest {
 
   @Test
   void permanentFailureDoesNotSilentlyAcceptLaterMoney() {
-    var failed = PayInFixture.awaiting().failPermanently(PayInFixture.PROCESSED_AT).payIn();
-    var transfer = OnChainTransferFixture.transfer(12);
+    PayIn failed = PayInFixture.awaiting().failPermanently(PayInFixture.PROCESSED_AT).payIn();
+    OnChainTransfer transfer = OnChainTransferFixture.transfer(12);
 
     assertThat(failed.state()).isEqualTo(PayInState.FAILED);
     assertThat(failed.failPermanently(PayInFixture.PROCESSED_AT).transitions()).isEmpty();
@@ -337,8 +339,8 @@ class PayInLifecycleTest {
       value = PaymentSafety.Status.class,
       names = {"REORGED"})
   void terminalSafetyNeverConfirmsAnUnfoldedReorg(PaymentSafety.Status status) {
-    var transfer = OnChainTransferFixture.transfer(12);
-    var result =
+    OnChainTransfer transfer = OnChainTransferFixture.transfer(12);
+    PayInChange result =
         PayInFixture.awaiting()
             .observe(transfer, PayInFixture.safety(transfer, status), PayInFixture.PROCESSED_AT);
 
@@ -348,7 +350,7 @@ class PayInLifecycleTest {
 
   @Test
   void backwardsProcessingTimeIsRejectedWithoutMutatingAggregate() {
-    var confirmed = PayInFixture.confirmed();
+    PayIn confirmed = PayInFixture.confirmed();
 
     assertThatThrownBy(() -> confirmed.expire(PayInFixture.CREATED_AT))
         .isInstanceOf(DomainRuleViolation.class);

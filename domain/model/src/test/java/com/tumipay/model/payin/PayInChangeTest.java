@@ -8,6 +8,7 @@ import com.tumipay.model.fixture.JournalEntryFixture;
 import com.tumipay.model.fixture.OnChainTransferFixture;
 import com.tumipay.model.fixture.PayInFixture;
 import com.tumipay.model.ledger.JournalEntry;
+import com.tumipay.model.transfer.OnChainTransfer;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -20,16 +21,16 @@ class PayInChangeTest {
 
   @Test
   void journalWithAnotherIdentityCannotReplaceAccountingEffect() {
-    var transfer = OnChainTransferFixture.transfer(12);
-    var settlement =
+    OnChainTransfer transfer = OnChainTransferFixture.transfer(12);
+    PayInChange settlement =
         PayInFixture.confirmed()
             .recordSettlement(
                 transfer,
                 PayInFixture.safety(transfer),
                 JournalEntryFixture.settlement(),
                 PayInFixture.PROCESSED_AT);
-    var original = JournalEntryFixture.settlement();
-    var forged =
+    JournalEntry original = JournalEntryFixture.settlement();
+    JournalEntry forged =
         JournalEntry.settlement(
             UUID.fromString("77777777-7777-4777-8777-777777777777"),
             original.payInId(),
@@ -50,12 +51,13 @@ class PayInChangeTest {
 
   @Test
   void changesAreBoundedEvenWhenEveryIndividualTransitionIsValid() {
-    var creation = PayIn.create(JournalEntryFixture.PAY_IN_ID, PayInFixture.terms());
-    var address = creation.payIn().attachAddress(PayInFixture.address(), PayInFixture.CREATED_AT);
-    var transfer = OnChainTransferFixture.transfer(12);
-    var confirmation =
+    PayInChange creation = PayIn.create(JournalEntryFixture.PAY_IN_ID, PayInFixture.terms());
+    PayInChange address =
+        creation.payIn().attachAddress(PayInFixture.address(), PayInFixture.CREATED_AT);
+    OnChainTransfer transfer = OnChainTransferFixture.transfer(12);
+    PayInChange confirmation =
         address.payIn().observe(transfer, PayInFixture.safety(transfer), PayInFixture.PROCESSED_AT);
-    var settlement =
+    PayInChange settlement =
         confirmation
             .payIn()
             .recordSettlement(
@@ -63,9 +65,9 @@ class PayInChangeTest {
                 PayInFixture.safety(transfer),
                 JournalEntryFixture.settlement(),
                 PayInFixture.PROCESSED_AT);
-    var bounded = creation.andThen(address).andThen(confirmation).andThen(settlement);
-    var extra = PayInFixture.additionalTransfer();
-    var held =
+    PayInChange bounded = creation.andThen(address).andThen(confirmation).andThen(settlement);
+    OnChainTransfer extra = PayInFixture.additionalTransfer();
+    PayInChange held =
         bounded.payIn().observe(extra, PayInFixture.safety(extra), PayInFixture.PROCESSED_AT);
 
     assertThat(bounded.transitions()).hasSize(4);
@@ -74,14 +76,15 @@ class PayInChangeTest {
 
   @Test
   void reasonOnlyUpdatesRemainPersistableWithoutFakeStateTransitions() {
-    var first = OnChainTransferFixture.transfer(1);
-    var extra = PayInFixture.additionalTransfer();
-    var detected =
+    OnChainTransfer first = OnChainTransferFixture.transfer(1);
+    OnChainTransfer extra = PayInFixture.additionalTransfer();
+    PayIn detected =
         PayInFixture.awaiting()
             .observe(first, PayInFixture.safety(first), PayInFixture.PROCESSED_AT)
             .payIn();
-    var held = detected.observe(extra, PayInFixture.safety(extra), PayInFixture.PROCESSED_AT);
-    var conflict =
+    PayInChange held =
+        detected.observe(extra, PayInFixture.safety(extra), PayInFixture.PROCESSED_AT);
+    PayInChange conflict =
         held.payIn()
             .observe(
                 first,
@@ -98,8 +101,8 @@ class PayInChangeTest {
 
   @Test
   void candidateCannotBeReplacedWithoutTerminalReset() {
-    var original = PayInFixture.confirmed().snapshot();
-    var replaced =
+    PayInSnapshot original = PayInFixture.confirmed().snapshot();
+    PayIn replaced =
         PayIn.restore(
             new PayInSnapshot(
                 original.id(),
@@ -118,9 +121,9 @@ class PayInChangeTest {
 
   @Test
   void exactReplayIsNeitherHistoryNorSnapshotChange() {
-    var created = PayIn.create(JournalEntryFixture.PAY_IN_ID, PayInFixture.terms());
-    var awaiting = PayInFixture.awaiting();
-    var replay = awaiting.attachAddress(PayInFixture.address(), PayInFixture.PROCESSED_AT);
+    PayInChange created = PayIn.create(JournalEntryFixture.PAY_IN_ID, PayInFixture.terms());
+    PayIn awaiting = PayInFixture.awaiting();
+    PayInChange replay = awaiting.attachAddress(PayInFixture.address(), PayInFixture.PROCESSED_AT);
     assertThat(created.changesSnapshot()).isTrue();
     assertThat(replay.changesSnapshot()).isFalse();
     assertThat(replay.transitions()).isEmpty();
@@ -129,13 +132,13 @@ class PayInChangeTest {
 
   @Test
   void accountingReferenceCannotBeInsertedOrRemovedWithoutJournal() {
-    var extra = PayInFixture.additionalTransfer();
-    var creditedHeld =
+    OnChainTransfer extra = PayInFixture.additionalTransfer();
+    PayIn creditedHeld =
         PayInFixture.settled()
             .observe(extra, PayInFixture.safety(extra), PayInFixture.PROCESSED_AT)
             .payIn();
-    var snapshot = creditedHeld.snapshot();
-    var withoutCredit =
+    PayInSnapshot snapshot = creditedHeld.snapshot();
+    PayIn withoutCredit =
         PayIn.restore(
             new PayInSnapshot(
                 snapshot.id(),
@@ -164,20 +167,21 @@ class PayInChangeTest {
 
   @Test
   void compositionRequiresExactLineageNotJustMatchingSequence() {
-    var transfer = OnChainTransferFixture.transfer(12);
-    var awaiting = PayInFixture.awaiting();
-    var confirmed =
+    OnChainTransfer transfer = OnChainTransferFixture.transfer(12);
+    PayIn awaiting = PayInFixture.awaiting();
+    PayInChange confirmed =
         awaiting.observe(transfer, PayInFixture.safety(transfer), PayInFixture.PROCESSED_AT);
-    var concurrent = awaiting.expire(PayInFixture.EXPIRES_AT);
+    PayInChange concurrent = awaiting.expire(PayInFixture.EXPIRES_AT);
 
     assertThatThrownBy(() -> confirmed.andThen(concurrent)).isInstanceOf(DomainRuleViolation.class);
   }
 
   @Test
   void historyIsDefensivelyCopiedAndCannotBeAltered() {
-    var created = PayIn.create(JournalEntryFixture.PAY_IN_ID, PayInFixture.terms());
-    var history = new ArrayList<>(created.transitions());
-    var copy = new PayInChange(created.before(), created.payIn(), history, Optional.empty());
+    PayInChange created = PayIn.create(JournalEntryFixture.PAY_IN_ID, PayInFixture.terms());
+    List<PayInTransition> history = new ArrayList<>(created.transitions());
+    PayInChange copy =
+        new PayInChange(created.before(), created.payIn(), history, Optional.empty());
     history.clear();
 
     assertThat(copy.transitions()).hasSize(1);
@@ -187,11 +191,11 @@ class PayInChangeTest {
 
   @Test
   void skippedHistorySequenceOrMissingAccountingEffectsAreRejected() {
-    var transfer = OnChainTransferFixture.transfer(12);
-    var confirmed =
+    OnChainTransfer transfer = OnChainTransferFixture.transfer(12);
+    PayInChange confirmed =
         PayInFixture.awaiting()
             .observe(transfer, PayInFixture.safety(transfer), PayInFixture.PROCESSED_AT);
-    var settlement =
+    PayInChange settlement =
         confirmed
             .payIn()
             .recordSettlement(
@@ -220,13 +224,13 @@ class PayInChangeTest {
 
   @Test
   void oneChangeCannotContainSettlementAndReversalTogether() {
-    var transfer = OnChainTransferFixture.transfer(12);
-    var original = JournalEntryFixture.settlement();
-    var settlement =
+    OnChainTransfer transfer = OnChainTransferFixture.transfer(12);
+    JournalEntry original = JournalEntryFixture.settlement();
+    PayInChange settlement =
         PayInFixture.confirmed()
             .recordSettlement(
                 transfer, PayInFixture.safety(transfer), original, PayInFixture.PROCESSED_AT);
-    var reversal =
+    PayInChange reversal =
         settlement
             .payIn()
             .recordReversal(
@@ -240,9 +244,9 @@ class PayInChangeTest {
 
   @Test
   void aggregateReasonsAreDefensivelyCopiedAndIndependentReasonsCannotBeRemoved() {
-    var original = PayInFixture.confirmed().snapshot();
-    var reasons = new HashSet<>(Set.of(HoldReason.MULTIPLE_TRANSFERS));
-    var held =
+    PayInSnapshot original = PayInFixture.confirmed().snapshot();
+    Set<HoldReason> reasons = new HashSet<>(Set.of(HoldReason.MULTIPLE_TRANSFERS));
+    PayIn held =
         PayIn.restore(
             new PayInSnapshot(
                 original.id(),
@@ -258,7 +262,7 @@ class PayInChangeTest {
     assertThat(held.holdReasons()).isEqualTo(Set.of(HoldReason.MULTIPLE_TRANSFERS));
     assertThatThrownBy(() -> held.holdReasons().clear())
         .isInstanceOf(UnsupportedOperationException.class);
-    var released =
+    PayIn released =
         PayIn.restore(
             new PayInSnapshot(
                 original.id(),
@@ -270,7 +274,7 @@ class PayInChangeTest {
                 Optional.empty(),
                 held.sequence() + 1,
                 original.changedAt()));
-    var transition =
+    PayInTransition transition =
         new PayInTransition(
             released.sequence(),
             Optional.of(PayInState.ON_HOLD),

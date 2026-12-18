@@ -10,8 +10,8 @@ class TransferIdentityTest {
 
   @Test
   void shouldCanonicalizeSupportedEvmReferences() {
-    var upper = TransferIdentity.evm("ETHEREUM", "0X" + "A".repeat(64), 0);
-    var lower = TransferIdentity.evm("ETHEREUM", "0x" + "a".repeat(64), 0);
+    TransferIdentity upper = TransferIdentity.evm("ETHEREUM", "0X" + "A".repeat(64), 0);
+    TransferIdentity lower = TransferIdentity.evm("ETHEREUM", "0x" + "a".repeat(64), 0);
 
     assertThat(upper).isEqualTo(lower);
     assertThat(ChainAddress.evm("ETHEREUM", "0X" + "B".repeat(40)))
@@ -20,7 +20,7 @@ class TransferIdentityTest {
 
   @Test
   void shouldScopeIdentityToNetworkAndEventIndex() {
-    var hash = "0x" + "a".repeat(64);
+    String hash = "0x" + "a".repeat(64);
 
     assertThat(TransferIdentity.evm("ETHEREUM", hash, 0))
         .isNotEqualTo(TransferIdentity.evm("POLYGON", hash, 0))

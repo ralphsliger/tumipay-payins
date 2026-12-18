@@ -33,7 +33,7 @@ public final class JournalEntryFixture {
   }
 
   public static List<LedgerPosting> postings() {
-    var amount = MinorUnits.parse("100000000");
+    MinorUnits amount = MinorUnits.parse("100000000");
     return List.of(
         new LedgerPosting(custody(), PostingSide.DEBIT, amount),
         new LedgerPosting(liability(), PostingSide.CREDIT, amount));

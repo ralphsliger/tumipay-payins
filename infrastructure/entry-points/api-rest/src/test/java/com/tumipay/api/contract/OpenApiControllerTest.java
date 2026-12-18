@@ -9,19 +9,21 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.tumipay.api.config.SecurityHeadersFilter;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 class OpenApiControllerTest {
 
   @Test
   void shouldServeThePackagedCanonicalContractWithSecurityHeaders() throws Exception {
-    var contract = new ClassPathResource("openapi.yaml");
-    var mockMvc =
+    ClassPathResource contract = new ClassPathResource("openapi.yaml");
+    MockMvc mockMvc =
         MockMvcBuilders.standaloneSetup(new OpenApiController(contract))
             .addFilters(new SecurityHeadersFilter())
             .build();
 
-    var result =
+    MvcResult result =
         mockMvc
             .perform(get("/openapi.yaml"))
             .andExpect(status().isOk())

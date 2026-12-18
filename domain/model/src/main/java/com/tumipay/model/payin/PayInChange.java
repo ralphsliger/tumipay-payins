@@ -3,6 +3,8 @@ package com.tumipay.model.payin;
 import com.tumipay.model.exception.DomainRuleViolation;
 import com.tumipay.model.ledger.EntryKind;
 import com.tumipay.model.ledger.JournalEntry;
+import com.tumipay.model.transfer.TransferIdentity;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -27,10 +29,10 @@ public record PayInChange(
       throw new DomainRuleViolation("Pay-in change must be bounded and preserve original terms");
     }
     long expected = before.map(PayInSnapshot::sequence).orElse(0L);
-    var previous = before.map(PayInSnapshot::state);
-    var previousTime = before.map(PayInSnapshot::changedAt).orElse(payIn.terms().createdAt());
+    Optional<PayInState> previous = before.map(PayInSnapshot::state);
+    Instant previousTime = before.map(PayInSnapshot::changedAt).orElse(payIn.terms().createdAt());
     int financialEffects = 0;
-    for (var transition : transitions) {
+    for (PayInTransition transition : transitions) {
       expected = Math.incrementExact(expected);
       if (transition.sequence() != expected
           || !transition.previous().equals(previous)
@@ -53,7 +55,7 @@ public record PayInChange(
             && !before.orElseThrow().depositAddress().equals(payIn.snapshot().depositAddress()))) {
       throw new DomainRuleViolation("Change cannot rewrite transition time or assigned address");
     }
-    var earlierCandidate = before.flatMap(PayInSnapshot::candidate);
+    Optional<TransferIdentity> earlierCandidate = before.flatMap(PayInSnapshot::candidate);
     if (earlierCandidate.isPresent()
         && payIn.snapshot().candidate().isPresent()
         && !earlierCandidate.equals(payIn.snapshot().candidate())
@@ -65,7 +67,7 @@ public record PayInChange(
       throw new DomainRuleViolation("An active candidate must be cleared before replacement");
     }
     if (!transitions.isEmpty()) {
-      var last = transitions.get(transitions.size() - 1);
+      PayInTransition last = transitions.get(transitions.size() - 1);
       if (!payIn.holdReasons().containsAll(last.holdReasons())
           || !last.changedAt().equals(payIn.snapshot().changedAt())) {
         throw new DomainRuleViolation("Final transition must match the aggregate snapshot");
@@ -83,7 +85,7 @@ public record PayInChange(
         || (journal.isPresent() && next.journal.isPresent())) {
       throw new DomainRuleViolation("Changes must share exact lineage and at most one journal");
     }
-    var history = new ArrayList<>(transitions);
+    List<PayInTransition> history = new ArrayList<>(transitions);
     history.addAll(next.transitions);
     return new PayInChange(
         before, next.payIn, history, next.journal.isPresent() ? next.journal : journal);
@@ -94,8 +96,8 @@ public record PayInChange(
       PayIn payIn,
       List<PayInTransition> transitions,
       Optional<JournalEntry> journal) {
-    var earlier = before.flatMap(PayInSnapshot::settlement);
-    var current = payIn.snapshot().settlement();
+    Optional<SettlementReference> earlier = before.flatMap(PayInSnapshot::settlement);
+    Optional<SettlementReference> current = payIn.snapshot().settlement();
     if (earlier.isPresent()
         && (current.isEmpty()
             || !earlier.get().entryId().equals(current.get().entryId())
@@ -110,11 +112,11 @@ public record PayInChange(
       }
       return;
     }
-    var entry = journal.get();
-    var reference =
+    JournalEntry entry = journal.get();
+    SettlementReference reference =
         current.orElseThrow(
             () -> new DomainRuleViolation("Financial change requires a settlement reference"));
-    var effect =
+    FinancialEffect effect =
         entry.kind() == EntryKind.SETTLEMENT
             ? FinancialEffect.SETTLEMENT
             : FinancialEffect.REVERSAL;
