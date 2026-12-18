@@ -9,15 +9,19 @@ import com.tumipay.model.creation.NewPayIn;
 import com.tumipay.model.creation.PayerDetails;
 import com.tumipay.model.money.MinorUnits;
 import com.tumipay.model.payin.DepositAddress;
+import com.tumipay.model.payin.HoldReason;
 import com.tumipay.model.payin.PayInSnapshot;
 import com.tumipay.model.payin.PayInState;
 import com.tumipay.model.payin.PayInTerms;
+import com.tumipay.model.transfer.TransferIdentity;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.EnumSet;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 public final class PayInEntityMapper {
 
@@ -81,9 +85,9 @@ public final class PayInEntityMapper {
         entity.id(),
         terms,
         PayInState.valueOf(entity.state()),
-        Set.of(),
+        holdReasons(entity.holdReasons()),
         address,
-        Optional.empty(),
+        candidate(entity),
         Optional.empty(),
         entity.historySequence(),
         entity.changedAt());
@@ -96,5 +100,29 @@ public final class PayInEntityMapper {
       case Timestamp timestamp -> timestamp.toInstant();
       default -> throw new IllegalStateException("Unsupported persisted timestamp representation");
     };
+  }
+
+  public static String holdReasons(Set<HoldReason> reasons) {
+    return reasons.stream().sorted().map(Enum::name).collect(Collectors.joining(","));
+  }
+
+  public static Set<HoldReason> holdReasons(String persisted) {
+    if (persisted.isEmpty()) {
+      return Set.of();
+    }
+    Set<HoldReason> reasons = EnumSet.noneOf(HoldReason.class);
+    for (String reason : persisted.split(",")) {
+      reasons.add(HoldReason.valueOf(reason));
+    }
+    return reasons;
+  }
+
+  private static Optional<TransferIdentity> candidate(PayInEntity entity) {
+    return entity
+        .candidateTransactionHash()
+        .map(
+            hash ->
+                TransferIdentity.evm(
+                    entity.networkCode(), hash, entity.candidateLogIndex().orElseThrow()));
   }
 }

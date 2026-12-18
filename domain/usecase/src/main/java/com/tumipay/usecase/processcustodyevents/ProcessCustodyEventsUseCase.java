@@ -51,7 +51,7 @@ public final class ProcessCustodyEventsUseCase {
     return leases.size();
   }
 
-  FoldOutcome decide(EventFold fold) {
+  public FoldOutcome decide(EventFold fold) {
     if (fold.guard().isEmpty()) {
       return FoldOutcome.without(EventDisposition.INVALID_DEPLOYMENT);
     }

@@ -3,6 +3,8 @@ package com.tumipay.jpa.fixture;
 import com.tumipay.jpa.creation.CreationPayloads;
 import com.tumipay.jpa.creation.JpaCreationStore;
 import com.tumipay.jpa.creation.StoredCreationReply;
+import com.tumipay.jpa.custodyevent.JpaCustodyEventRepository;
+import com.tumipay.jpa.custodyevent.JpaCustodyEventWork;
 import com.tumipay.jpa.payin.JpaPayInReadStore;
 import com.tumipay.jpa.registry.JpaAssetRegistry;
 import com.tumipay.jpa.registry.JpaMerchantDirectory;
@@ -117,6 +119,21 @@ public final class PostgreSqlCreationFixture implements AutoCloseable {
         entityManager, transactions, assets, clock, new Payloads(), 8, Duration.ofSeconds(30));
   }
 
+  public JpaCustodyEventRepository custodyEvents() {
+    return new JpaCustodyEventRepository(entityManager, transactions);
+  }
+
+  public JpaCustodyEventWork eventWork(int maximumAttempts) {
+    return new JpaCustodyEventWork(
+        entityManager,
+        transactions,
+        assets,
+        clock,
+        new Payloads(),
+        maximumAttempts,
+        Duration.ofSeconds(30));
+  }
+
   public CreatePayInUseCase creator(CustodyProvider provider, UUID id, int defaultMinutes) {
     return new CreatePayInUseCase(
         store,
@@ -172,7 +189,8 @@ public final class PostgreSqlCreationFixture implements AutoCloseable {
     execute(
         """
         TRUNCATE payer, pay_in, pay_in_metadata, address_guard, deposit_address, state_history,
-            outbox_notification, api_idempotency, address_request, address_request_redrive, transfer CASCADE
+            outbox_notification, api_idempotency, address_request, address_request_redrive, transfer,
+            transfer_guard, custody_event, custody_event_conflict CASCADE
         """);
     execute("UPDATE asset_network SET active = TRUE");
     execute(

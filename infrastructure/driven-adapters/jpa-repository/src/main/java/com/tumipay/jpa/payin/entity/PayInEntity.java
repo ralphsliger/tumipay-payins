@@ -6,6 +6,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.math.BigInteger;
 import java.time.Instant;
+import java.util.Optional;
 import java.util.UUID;
 
 @Entity
@@ -64,6 +65,15 @@ public class PayInEntity {
   @Column(name = "changed_at")
   private Instant changedAt;
 
+  @Column(name = "hold_reasons", length = 256)
+  private String holdReasons = "";
+
+  @Column(name = "candidate_transaction_hash", length = 66)
+  private String candidateTransactionHash;
+
+  @Column(name = "candidate_log_index")
+  private Integer candidateLogIndex;
+
   protected PayInEntity() {}
 
   public PayInEntity(
@@ -104,10 +114,31 @@ public class PayInEntity {
     this.changedAt = changedAt;
   }
 
-  public void changeState(String state, long sequence, Instant changedAt) {
+  public void changeState(
+      String state,
+      long sequence,
+      Instant changedAt,
+      String holdReasons,
+      Optional<String> candidateTransactionHash,
+      Optional<Integer> candidateLogIndex) {
     this.state = state;
     this.historySequence = sequence;
     this.changedAt = changedAt;
+    this.holdReasons = holdReasons;
+    this.candidateTransactionHash = candidateTransactionHash.orElse(null);
+    this.candidateLogIndex = candidateLogIndex.orElse(null);
+  }
+
+  public String holdReasons() {
+    return holdReasons;
+  }
+
+  public Optional<String> candidateTransactionHash() {
+    return Optional.ofNullable(candidateTransactionHash);
+  }
+
+  public Optional<Integer> candidateLogIndex() {
+    return Optional.ofNullable(candidateLogIndex);
   }
 
   public UUID id() {

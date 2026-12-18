@@ -148,7 +148,7 @@ class PayInQueryIntegrationTest {
   }
 
   @Test
-  void runtimeRoleCannotRewriteEvidenceOrWriteTransfers() {
+  void runtimeRoleCannotRewriteEvidenceOrTransferFacts() throws SQLException {
     assertThatThrownBy(
             () ->
                 database.executeAsRuntime(
@@ -163,7 +163,24 @@ class PayInQueryIntegrationTest {
         .isInstanceOf(SQLException.class)
         .extracting(error -> ((SQLException) error).getSQLState())
         .isEqualTo("42501");
-    assertThatThrownBy(() -> insertTransferAsRuntime(new UUID(3, 1)))
+    UUID transfer = new UUID(3, 1);
+    insertTransferAsRuntime(transfer);
+    assertThatThrownBy(
+            () ->
+                database.executeAsRuntime(
+                    "UPDATE transfer SET amount = amount + 1 WHERE id = ?", transfer))
+        .isInstanceOf(SQLException.class)
+        .extracting(error -> ((SQLException) error).getSQLState())
+        .isEqualTo("55000");
+    assertThatThrownBy(
+            () ->
+                database.executeAsRuntime(
+                    "UPDATE transfer SET confirmations = 0 WHERE id = ?", transfer))
+        .isInstanceOf(SQLException.class)
+        .extracting(error -> ((SQLException) error).getSQLState())
+        .isEqualTo("55000");
+    assertThatThrownBy(
+            () -> database.executeAsRuntime("DELETE FROM transfer WHERE id = ?", transfer))
         .isInstanceOf(SQLException.class)
         .extracting(error -> ((SQLException) error).getSQLState())
         .isEqualTo("42501");

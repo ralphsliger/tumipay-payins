@@ -1,0 +1,61 @@
+package com.tumipay.jpa.payin;
+
+import com.tumipay.jpa.payin.entity.PayInEntity;
+import com.tumipay.model.asset.gateways.AssetRegistry;
+import com.tumipay.model.creation.CreationProblem;
+import com.tumipay.model.payin.DepositAddress;
+import com.tumipay.model.payin.PayIn;
+import com.tumipay.model.transfer.ChainAddress;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+public final class PayInLocks {
+
+  private final EntityManager entityManager;
+  private final AssetRegistry assets;
+
+  public PayInLocks(EntityManager entityManager, AssetRegistry assets) {
+    this.entityManager = entityManager;
+    this.assets = assets;
+  }
+
+  public PayInEntity lock(UUID payInId) {
+    entityManager.createNativeQuery("SET LOCAL lock_timeout = '2s'").executeUpdate();
+    PayInEntity entity =
+        entityManager.find(PayInEntity.class, payInId, LockModeType.PESSIMISTIC_WRITE);
+    if (entity == null) {
+      throw new CreationProblem(CreationProblem.Kind.PAY_IN_NOT_FOUND);
+    }
+    return entity;
+  }
+
+  public PayIn restore(PayInEntity entity) {
+    return PayIn.restore(
+        PayInEntityMapper.snapshot(
+            entity,
+            assets.findDeployment(entity.deploymentId()).orElseThrow(),
+            depositAddress(entity.id())));
+  }
+
+  public Optional<DepositAddress> depositAddress(UUID payInId) {
+    List<Object[]> rows =
+        entityManager
+            .createNativeQuery(
+                """
+                SELECT provider_code, network_code, address FROM deposit_address
+                WHERE pay_in_id = :id
+                """,
+                Object[].class)
+            .setParameter("id", payInId)
+            .getResultList();
+    return rows.stream()
+        .findFirst()
+        .map(
+            row ->
+                new DepositAddress(
+                    payInId, (String) row[0], new ChainAddress((String) row[1], (String) row[2])));
+  }
+}

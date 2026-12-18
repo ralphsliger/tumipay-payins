@@ -19,7 +19,6 @@ import jakarta.persistence.PersistenceException;
 import jakarta.persistence.Query;
 import java.util.List;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -89,7 +88,7 @@ public final class JpaPayInReadStore implements PayInReadStore {
         entityManager
             .createNativeQuery(
                 """
-            SELECT sequence, previous_state, state, reason, changed_at, financial_effect
+            SELECT sequence, previous_state, state, reason, changed_at, financial_effect, hold_reasons
             FROM state_history WHERE pay_in_id = :id AND sequence > :sequence
             ORDER BY sequence LIMIT :limit
             """,
@@ -112,7 +111,7 @@ public final class JpaPayInReadStore implements PayInReadStore {
         ((Number) row[0]).longValue(),
         Optional.ofNullable((String) row[1]).map(PayInState::valueOf),
         PayInState.valueOf((String) row[2]),
-        Set.of(),
+        PayInEntityMapper.holdReasons((String) row[6]),
         TransitionReason.valueOf((String) row[3]),
         PayInEntityMapper.instant(row[4]),
         FinancialEffect.valueOf((String) row[5]));

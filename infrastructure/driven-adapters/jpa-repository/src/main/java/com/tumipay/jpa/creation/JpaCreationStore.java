@@ -1,6 +1,8 @@
 package com.tumipay.jpa.creation;
 
+import com.tumipay.jpa.payin.PayInChangeWriter;
 import com.tumipay.jpa.payin.PayInEntityMapper;
+import com.tumipay.jpa.payin.PayInLocks;
 import com.tumipay.jpa.payin.entity.PayInEntity;
 import com.tumipay.model.asset.gateways.AssetRegistry;
 import com.tumipay.model.creation.AllocationClaim;
@@ -13,12 +15,8 @@ import com.tumipay.model.creation.gateways.CreationStore;
 import com.tumipay.model.payin.DepositAddress;
 import com.tumipay.model.payin.PayIn;
 import com.tumipay.model.payin.PayInChange;
-import com.tumipay.model.payin.PayInSnapshot;
-import com.tumipay.model.payin.PayInTransition;
 import com.tumipay.model.time.TimestampPrecision;
-import com.tumipay.model.transfer.ChainAddress;
 import jakarta.persistence.EntityManager;
-import jakarta.persistence.LockModeType;
 import jakarta.persistence.PersistenceException;
 import java.sql.SQLException;
 import java.time.Clock;
@@ -42,6 +40,8 @@ public final class JpaCreationStore implements CreationStore {
   private final Clock clock;
   private final CreationPayloads payloads;
   private final AddressAllocationWork work;
+  private final PayInChangeWriter changes;
+  private final PayInLocks payIns;
 
   public JpaCreationStore(
       EntityManager entityManager,
@@ -58,6 +58,8 @@ public final class JpaCreationStore implements CreationStore {
     this.transaction = new TransactionTemplate(transactions);
     this.transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     this.transaction.setTimeout(5);
+    this.changes = new PayInChangeWriter(entityManager, payloads);
+    this.payIns = new PayInLocks(entityManager, assets);
     this.work =
         new AddressAllocationWork(entityManager, assets, clock, maximumAttempts, leaseDuration);
   }
@@ -114,7 +116,7 @@ public final class JpaCreationStore implements CreationStore {
           .executeUpdate();
     }
     insertReservation(order, id);
-    appendHistory(entity, order.creation());
+    changes.apply(entity, order.creation());
     return new CreationRecord(
         id,
         order.fingerprint(),
@@ -181,13 +183,14 @@ public final class JpaCreationStore implements CreationStore {
       Optional<DepositAddress> address,
       Function<PayIn, PayInChange> decision) {
     address.ifPresent(this::lockAddress);
-    PayInEntity entity = lockOrder(lease.payInId());
+    PayInEntity entity = payIns.lock(lease.payInId());
     work.requireCurrent(lease);
-    PayIn before = restore(entity);
+    PayIn before = payIns.restore(entity);
     PayInChange change = decision.apply(before);
     requireLineage(before, change);
     address.ifPresent(this::bindAddress);
-    applyChange(entity, change);
+    address.ifPresent(this::wakeObservations);
+    changes.apply(entity, change);
     StoredCreationReply reply =
         address.isPresent()
             ? payloads.allocated(change.payIn().snapshot())
@@ -260,12 +263,12 @@ public final class JpaCreationStore implements CreationStore {
     try {
       transaction.executeWithoutResult(
           status -> {
-            address(payInId).ifPresent(this::lockAddress);
-            PayInEntity entity = lockOrder(payInId);
-            PayIn before = restore(entity);
+            payIns.depositAddress(payInId).ifPresent(this::lockAddress);
+            PayInEntity entity = payIns.lock(payInId);
+            PayIn before = payIns.restore(entity);
             PayInChange change = decision.apply(before);
             requireLineage(before, change);
-            applyChange(entity, change);
+            changes.apply(entity, change);
           });
     } catch (PersistenceException | TransactionException exception) {
       throw unavailable();
@@ -292,42 +295,6 @@ public final class JpaCreationStore implements CreationStore {
     } catch (PersistenceException exception) {
       throw unavailable();
     }
-  }
-
-  private PayInEntity lockOrder(UUID payInId) {
-    entityManager.createNativeQuery("SET LOCAL lock_timeout = '2s'").executeUpdate();
-    PayInEntity entity =
-        entityManager.find(PayInEntity.class, payInId, LockModeType.PESSIMISTIC_WRITE);
-    if (entity == null) {
-      throw new CreationProblem(CreationProblem.Kind.PAY_IN_NOT_FOUND);
-    }
-    return entity;
-  }
-
-  private PayIn restore(PayInEntity entity) {
-    return PayIn.restore(
-        PayInEntityMapper.snapshot(
-            entity,
-            assets.findDeployment(entity.deploymentId()).orElseThrow(),
-            address(entity.id())));
-  }
-
-  private Optional<DepositAddress> address(UUID payInId) {
-    List<Object[]> rows =
-        entityManager
-            .createNativeQuery(
-                """
-            SELECT provider_code, network_code, address FROM deposit_address WHERE pay_in_id = :id
-            """,
-                Object[].class)
-            .setParameter("id", payInId)
-            .getResultList();
-    return rows.stream()
-        .findFirst()
-        .map(
-            row ->
-                new DepositAddress(
-                    payInId, (String) row[0], new ChainAddress((String) row[1], (String) row[2])));
   }
 
   private void lockAddress(DepositAddress address) {
@@ -380,58 +347,20 @@ public final class JpaCreationStore implements CreationStore {
         .executeUpdate();
   }
 
-  private void applyChange(PayInEntity entity, PayInChange change) {
-    PayInSnapshot snapshot = change.payIn().snapshot();
-    entity.changeState(snapshot.state().name(), snapshot.sequence(), snapshot.changedAt());
-    appendHistory(entity, change);
-    entityManager.flush();
-  }
-
-  private void appendHistory(PayInEntity entity, PayInChange change) {
-    for (PayInTransition transition : change.transitions()) {
-      UUID historyId = UUID.randomUUID();
-      entityManager
-          .createNativeQuery(
-              """
-              INSERT INTO state_history(id, pay_in_id, sequence, previous_state, state, reason, financial_effect, changed_at)
-              VALUES (:history, :id, :sequence, :previous, :state, :reason, :effect, :at)
-              """)
-          .setParameter("history", historyId)
-          .setParameter("id", entity.id())
-          .setParameter("sequence", transition.sequence())
-          .setParameter("previous", transition.previous().map(Enum::name).orElse(null))
-          .setParameter("state", transition.state().name())
-          .setParameter("reason", transition.reason().name())
-          .setParameter("effect", transition.financialEffect().name())
-          .setParameter("at", transition.changedAt())
-          .executeUpdate();
-      appendNotification(entity, change.payIn().snapshot(), transition, historyId);
-    }
-  }
-
-  private void appendNotification(
-      PayInEntity entity, PayInSnapshot snapshot, PayInTransition transition, UUID historyId) {
-    UUID notificationId = UUID.randomUUID();
-    String key =
-        (String)
-            entityManager
-                .createNativeQuery(
-                    "SELECT signing_key_reference FROM merchant WHERE id = :merchant")
-                .setParameter("merchant", entity.merchantId())
-                .getSingleResult();
+  private void wakeObservations(DepositAddress address) {
     entityManager
         .createNativeQuery(
             """
-            INSERT INTO outbox_notification(id, history_id, pay_in_id, sequence, destination, signing_key_reference, payload)
-            VALUES (:notification, :history, :id, :sequence, :destination, :key, :payload)
+            UPDATE custody_event
+            SET status = 'PENDING', disposition = NULL, processed_at = NULL, attempts = 0,
+                next_attempt_at = :now
+            WHERE network_code = :network AND routing_address = :address
+              AND (status IN ('PENDING', 'EXHAUSTED')
+                   OR (status = 'QUARANTINED' AND disposition = 'UNKNOWN_ADDRESS'))
             """)
-        .setParameter("notification", notificationId)
-        .setParameter("history", historyId)
-        .setParameter("id", entity.id())
-        .setParameter("sequence", transition.sequence())
-        .setParameter("destination", entity.webhookUrl())
-        .setParameter("key", key)
-        .setParameter("payload", payloads.notification(notificationId, snapshot, transition))
+        .setParameter("now", TimestampPrecision.canonical(clock.instant()))
+        .setParameter("network", address.address().networkCode())
+        .setParameter("address", address.address().value())
         .executeUpdate();
   }
 
