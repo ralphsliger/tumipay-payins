@@ -228,6 +228,37 @@ class CustodyEventIntegrationTest {
   }
 
   @Test
+  void reorganizedUnsettledOrderExpiresWhenDue() throws SQLException {
+    create(ORDER);
+    ingest(event("detected", CustodyEventType.TRANSFER_DETECTED, 3, FIRST_SEEN));
+    processDue();
+    ingest(event("reorged", CustodyEventType.TRANSFER_REORGED, 3, LATER));
+    processDue();
+
+    expireAtDeadline();
+
+    assertThat(database.queries.detail(ORDER).stateHistory().items())
+        .extracting(transition -> transition.state())
+        .containsExactly(
+            PayInState.CREATED,
+            PayInState.AWAITING_PAYMENT,
+            PayInState.DETECTED,
+            PayInState.AWAITING_PAYMENT,
+            PayInState.EXPIRED);
+  }
+
+  @Test
+  void onTimeDetectedPaymentIsNotExpiredAtTheDeadline() throws SQLException {
+    create(ORDER);
+    ingest(event("detected", CustodyEventType.TRANSFER_DETECTED, 3, FIRST_SEEN));
+    processDue();
+
+    expireAtDeadline();
+
+    assertThat(database.queries.detail(ORDER).order().state()).isEqualTo(PayInState.DETECTED);
+  }
+
+  @Test
   void reorganizationAcceptedBeforeProcessingBlocksLaterConfirmation() throws SQLException {
     create(ORDER);
 
@@ -292,8 +323,7 @@ class CustodyEventIntegrationTest {
   void expiredOrderStillRecordsOnTimeTransferAccepted() throws SQLException {
     create(ORDER);
     ingest(event("confirmed", CustodyEventType.CONFIRMATIONS_UPDATED, 12, LATER));
-    database.clock.set(PostgreSqlCreationFixture.START.plusSeconds(1800));
-    database.store.expireUnpaid(ORDER, order -> order.expire(database.clock.instant()));
+    expireAtDeadline();
 
     processDue();
 
@@ -424,6 +454,11 @@ class CustodyEventIntegrationTest {
         .isInstanceOf(SQLException.class)
         .extracting(error -> ((SQLException) error).getSQLState())
         .isEqualTo("55000");
+  }
+
+  private void expireAtDeadline() {
+    database.clock.set(PostgreSqlCreationFixture.START.plusSeconds(1800));
+    database.store.expireUnpaid(ORDER, order -> order.expire(database.clock.instant()));
   }
 
   private void processDue() {
