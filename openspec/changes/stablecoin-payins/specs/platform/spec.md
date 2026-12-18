@@ -1,0 +1,47 @@
+## ADDED Requirements
+### Requirement: Readable explicit Java and permanent engineering gates
+Handwritten production, unit and integration Java SHALL use explicit local types and appropriate collection interfaces, never var in locals, loops, resources or lambda parameters. Unnecessary comments/JavaDocs and decorative test comments SHALL be avoided; architectural rationale SHALL remain local.
+#### Scenario: Forbidden construct is introduced
+- **WHEN** a source change introduces var, Autowired, SpringBootTest or a Mockito wildcard matcher
+- **THEN** the standard quality gate rejects it, with negative regression probes proving the rule and a positive explicit-type fixture remaining accepted.
+#### Scenario: Complexity and dependency regression
+- **WHEN** handwritten Java exceeds cyclomatic complexity10 per operation or domain/usecase imports framework or adapter code
+- **THEN** Checkstyle or architecture validation fails without suppressions or weakening existing scaffold/format gates; direct lifecycle tables count a switch as one decision.
+#### Scenario: Behavior-preserving refactoring handoff
+- **WHEN** Phase3 engineering refactoring completes
+- **THEN** meaningful tests and financial invariants remain intact, fresh PostgreSQL integration runs in the full gate, and Phase4 remains blocked until explicit owner approval.
+### Requirement: Focused domain responsibilities
+Domain objects SHALL protect construction invariants and meaningful business behavior without taking application orchestration, persistence or external integration responsibilities. Abstractions SHALL serve concrete current requirements rather than speculative patterns.
+#### Scenario: Lifecycle or accounting refactoring
+- **WHEN** a domain operation is simplified
+- **THEN** its business rules remain with the appropriate aggregate or value object, while application orchestration remains a usecase responsibility.
+### Requirement: Canonical financial timestamp precision
+Domain occurrence, observation, order, journal and history times SHALL be truncated to UTC microsecond precision before validation, comparison and persistence. Raw authenticated receipt bytes SHALL remain unchanged for audit. Canonical occurrence time SHALL remain immutable; microsecond round trips SHALL NOT create false conflicting facts.
+#### Scenario: Submicrosecond provider timestamp replay
+- **WHEN** an authenticated observation with nanosecond precision is reconstructed from microsecond storage and then replayed
+- **THEN** canonical facts/times match without a new conflict or history effect, and deadline comparisons use the same documented precision.
+### Requirement: Authentic generated clean architecture
+The project SHALL use Java 21, Spring Boot/MVC, Gradle Wrapper and actual official Bancolombia generation for base and adapters. Domain/usecase SHALL remain framework-independent and architecture validation SHALL remain enabled. Flyway SHALL own normalized PostgreSQL schema. Source A01,A22,U01,U02.
+#### Scenario: Foundation verification
+- **WHEN** the approved foundation is generated
+- **THEN** preserve command/version provenance and execute compilation, migration tests and scaffold architecture validation without relaxing dependency rules.
+### Requirement: Persistent design and honest evidence
+The repository SHALL preserve specification-before-implementation history, source/test traceability and sanitized assessment disclosure of AI assistance. OpenSpec SHALL be updated before behavioral changes. Private agent instructions, configurations, prompts and working memory SHALL remain local and untracked. Credentials/real payer data SHALL never enter source or documentation.
+#### Scenario: Resume or delivery review
+- **WHEN** a reviewer evaluates the assessment deliverables
+- **THEN** public specifications and verification records are self-contained, contain actual evidence and do not depend on private files or transcripts.
+### Requirement: Deterministic meaningful testing and gates
+Tests SHALL use JUnit5/Mockito/AssertJ, real PostgreSQL Testcontainers for transactions/concurrency and standalone/focused HTTP wiring. They SHALL cover all T01–T28 and additional DB/security/recovery scenarios defined by this change. No SpringBootTest/H2/wildcard Mockito/lenient/deep stubs/reflection-private tests/mocked domain/sleep synchronization SHALL be used.
+#### Scenario: Concurrent financial validation
+- **WHEN** race tests run
+- **THEN** use independent transactions/connections with deterministic synchronization, finite waits and propagated worker errors, asserting persisted accounting/history/outbox rather than mocked calls alone.
+### Requirement: Bounded scalable and secure operation
+Instances SHALL be stateless for financial correctness, bound payloads/batches/threads/connections/retries/timeouts/results, avoid N+1/unnecessary HTTP-in-transaction and log structured correlation/pay-in/tx identifiers without PII/secrets. External secrets and safe egress SHALL be required configuration. Optional infrastructure SHALL wait until mandatory verification.
+#### Scenario: Backlog or dependency outage
+- **WHEN** incoming work outpaces processing or a dependency fails
+- **THEN** durable backlog and bounded workers provide recovery without unbounded memory/executors/retry amplification or false successful financial acceptance.
+### Requirement: Reproducible delivery and continuous integration
+Delivery SHALL include wrapper, Docker Compose, blank environment template, runnable README, curl/HMAC examples, component/state diagrams, migrations and GitHub Actions compiling/running unit/PostgreSQL integration/architecture/format/static/coverage gates. Final review SHALL inspect actual code and report implemented versus verified requirements, commands/results and limitations.
+#### Scenario: Clean evaluation environment
+- **WHEN** a reviewer follows the delivered documented setup
+- **THEN** the application and required tests reproduce with synthetic data only; unavailable prerequisites/failing gates are reported honestly instead of skipped as success.

@@ -1,0 +1,39 @@
+## 1. Discovery and specification
+- [x] 1.1 Read all eight PDF pages; inspect workspace, tools and official compatibility sources (P00).
+- [x] 1.2 Resolve material merchant/network/timing/multiple-transfer/reorg-expiration ambiguities.
+- [x] 1.3 Initialize official OpenSpec 2.4.1 and specify domain/architecture/data/state/ledger/security/test design (P01).
+- [x] 1.4 Complete OpenAPI examples/schemas and run strict specification/contract validation; record actual evidence and commit baseline.
+- [x] 1.5 Obtain explicit human review approval before any scaffold/application generation (G01); owner authorized Phase 2 after critical review on 2026-12-18.
+## 2. Foundation — dependent on 1.5
+- [x] 2.1 Bootstrap checksum-pinned Wrapper and actual scaffold 3.27.0 imperative Java21 base/MVC/JPA/generic adapters; record exact generation commands.
+- [x] 2.2 Pin Boot3.5.16 BOM, locks and compatible tools; remove forbidden sample conventions without disabling validateStructure. Dev-tool audit ran; JVM/container advisory scan remains a separate quality-phase gate.
+- [x] 2.3 Configure Flyway/PostgreSQL runtime and migration roles, registry/synthetic merchants, focused Testcontainers infrastructure.
+- [x] 2.4 Establish formatting/static/source-rule/coverage/architecture tasks; aggregate gates, 14 tests and actual Compose foundation smoke pass; commit foundation and CI and synchronize local evidence (P02).
+## 3. Pure domain — dependent on 2
+- [x] 3.1 Implement immutable money/transfer/deployment identity and bounded validation without framework annotations.
+- [x] 3.2 Implement explicit lifecycle/hold-reasons/arrival/finality/reorg rules and pure ports.
+- [x] 3.3 Implement balanced journal/reversal invariants and deterministic fixtures/unit scenarios; update requirement/test traceability (P03).220 model tests plus14 foundation tests pass in forced uncached aggregate gate; STOP for owner review before Phase4.
+- [x] 3.4 Complete owner-requested Phase3 engineering review/refactoring: explicit types, cohesive invariant checks, justified naming/abstractions, exact precision rationale, max10 complexity and16 negative quality-rule probes;251 tests including5 fresh PostgreSQL pass in the uncached full gate. Commits e48b234,71cfdf5,2769867. Phase3 owner approval remains withheld; STOP before Phase4.
+## 4. Creation and queries — dependent on 3
+- [ ] 4.1 Implement normalized persistent creation/idempotency/history/address work and unique constraints.
+- [ ] 4.2 Implement deterministic custody simulator and recoverable leased allocation, no DB transaction across provider calls.
+- [ ] 4.3 Implement contract-faithful REST creation/errors/queries and T01–T05/partial crash/pagination tests; synchronize assessment documentation (P04).
+## 5. Custody events — dependent on 4
+- [ ] 5.1 Implement bounded raw-byte HMAC validation and authenticated durable inbox/replay/conflict recording.
+- [ ] 5.2 Implement safe leased inbox claims, transfer dedup/fact folding/out-of-order updates and terminal reorg tombstones.
+- [ ] 5.3 Implement unknown-address reconciliation, anomalous amounts/multiple/late/conflicting observations and deterministic expiration races; execute T06–T19,T23 and extra scenarios and record verification evidence (P05).
+## 6. Financial settlement — dependent on 5
+- [ ] 6.1 Implement DB-enforced append-only two-legged journals, constrained posting path, typed/asset/merchant/inverse and unique financial checks.
+- [ ] 6.2 Atomically persist eligible settlement/reversal with order/transfer/event/history/outbox under the common order lock.
+- [ ] 6.3 Implement exact ledger-derived per-asset balance including mixed-denomination rescaling.
+- [ ] 6.4 Execute direct SQL/runtime-role integrity, rollback and independent-connection T20–T24,T27/concurrent reversal tests; synchronize verification evidence (P06).
+## 7. Merchant outbox — dependent on 6
+- [ ] 7.1 Implement immutable notification payload/sequence/key references and bounded fenced multi-instance claiming.
+- [ ] 7.2 Implement exact-byte HMAC sender with concrete rebinding-safe egress, HTTPS allowlist, no redirects and finite HTTP timeouts.
+- [ ] 7.3 Implement retry classification/capped jitter/backoff/lease recovery/exhaustion and audited operational redrive.
+- [ ] 7.4 Execute T25,T28, signature/SSRF/redirect/fencing/lost-response tests; update public runbook and verification evidence (P07).
+## 8. Quality and delivery — dependent on 7
+- [ ] 8.1 Execute all mandatory/extra unit and real PostgreSQL tests, architecture/format/static/security/coverage gates and measured query/resource review (P08).
+- [ ] 8.2 Perform independent actual-code Principal review and fix findings with tests, preserving spec consistency.
+- [ ] 8.3 Deliver runnable Compose/blank env template/README/curl-HMAC/diagrams/GitHub Actions and proposed production deployment runbook.
+- [ ] 8.4 Execute clean-environment verification, final requirement/test audit and public defense/AI-disclosure/quality reports (P09).

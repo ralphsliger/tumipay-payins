@@ -1,0 +1,57 @@
+## ADDED Requirements
+### Requirement: Authenticated durable ingestion
+The application SHALL accept TRANSFER_DETECTED, CONFIRMATIONS_UPDATED and TRANSFER_REORGED with all PDF fields and immutable occurred_at, authenticate bounded original uncompressed request bytes with external-secret HMAC-SHA256 and fixed-length constant-time comparison, and commit authenticated valid events before returning 202. Source A08–A10,U03,U07.
+#### Scenario: Invalid signature
+- **WHEN** signature is missing, malformed, incorrect or computed over different bytes
+- **THEN** return 401 code107, trust/persist no event and expose no secret, payer detail or signature comparison internals.
+#### Scenario: Storage unavailable
+- **WHEN** the durable inbox transaction fails
+- **THEN** return 503 code111, never successful acceptance.
+### Requirement: Provider replay separate from transfer replay
+The application SHALL enforce unique(provider,event_id) with raw-byte hash, and independent unique(network,normalized_tx_hash,log_index) for EVM transfers. Same receipt duplicates SHALL reuse original receipt identity. Authenticated changed-byte duplicate IDs SHALL record conflict durably and return 409 without replacing original facts or duplicating accounting.
+#### Scenario: Event repeated byte-for-byte
+- **WHEN** the same signed event is delivered repeatedly or concurrently
+- **THEN** only one canonical receipt is stored and all accepted responses reference it without duplicate financial effects.
+#### Scenario: Different event IDs for one transfer
+- **WHEN** different provider IDs describe the same network/hash/log index and facts
+- **THEN** they update one transfer and cannot produce another settlement.
+### Requirement: Consistent out-of-order transfer facts
+All event types SHALL carry complete immutable transfer facts. Confirmations-before-detection SHALL be processable. Older matching observations SHALL not lower confirmation state; a genuinely newer unexplained decrease or any immutable fact conflict SHALL quarantine for review. Reorg SHALL be terminal for that transfer identity regardless of delivery order.
+#### Scenario: Confirmation precedes detection
+- **WHEN** a sufficient confirmation update arrives before an older detection for the same exact on-time transfer
+- **THEN** the update may settle once, and the older matching detection does not regress state or quarantine merely for a lower older count.
+#### Scenario: Reorg arrives before detection
+- **WHEN** a reorg is recorded before any detection and later high-confirmation events arrive for that identity
+- **THEN** persist a terminal tombstone and never automatically settle that identity.
+#### Scenario: Conflicting transfer facts
+- **WHEN** the same identity claims another amount/token/destination/sender/occurred_at or a newer observation decreases confirmations without reorg
+- **THEN** preserve original facts, record conflict and quarantine the associated order/observation without creating extra credit.
+### Requirement: Reliable bounded inbox processing
+Workers SHALL claim bounded batches using database leases/tokens, apply business effects and event completion atomically, fence stale claims, retry transient failures boundedly and retain quarantined/retry-exhausted work. No in-memory deduplication SHALL be the final defense.
+#### Scenario: Unknown address and delayed allocation
+- **WHEN** a valid event refers to an unresolved address
+- **THEN** retain it durably, retry boundedly, wake matching work after address attachment and finally quarantine unresolved work without mutating an unrelated order.
+#### Scenario: Invalid deployment
+- **WHEN** token/asset/network cannot consistently match the destination order
+- **THEN** retain the authenticated observation and quarantine with an explicit reason, never credit a symbol-only or cross-network match.
+#### Scenario: Crash or stale worker
+- **WHEN** a worker crashes or loses its lease before committing effects
+- **THEN** recovery reclaims work and old-token processing cannot commit partial or duplicate financial changes.
+### Requirement: Accepted safety facts precede settlement eligibility
+Ingestion SHALL atomically register matching terminal reorgs, immutable-fact conflicts and relevant pending observations with durable transfer/address safety guards before acknowledgment. Worker completion, quarantine, exhaustion or redrive SHALL NOT itself clear safety flags. Settlement SHALL use the same guards and defer until relevant accepted observations are semantically resolved.
+#### Scenario: Persisted reorg with paused worker
+- **WHEN** a matching reorg commits to the inbox but its worker is paused or exhausted before a confirmation worker runs
+- **THEN** neither confirmation nor settlement can ignore the accepted terminal fact or credit that identity.
+#### Scenario: Extra transfer pending processing
+- **WHEN** a distinct transfer to the same address is durably accepted but not folded
+- **THEN** settlement waits for semantic evaluation and cannot bypass the no-aggregation/multiple-transfer policy.
+### Requirement: Canonical identity owns routing and conflict handling
+Original transfer ownership SHALL be immutable and resolved before trusting a later claimed destination. Same-provider-event-ID changed bytes SHALL guard original identity/owner and any relevant newly claimed routing, durably block the original owner and retain conflict work. First-receipt uniqueness losers SHALL roll back all tentative effects and retry from the immutable winning receipt.
+#### Scenario: Changed destination during settlement
+- **WHEN** an accepted identity originally routed to order A is reasserted with destination B while A attempts to settle
+- **THEN** A is protected by the conflict barrier, B is not falsely assigned ownership and no reversed lock acquisition or partial tentative effects survive.
+### Requirement: Unknown-address reconciliation cannot lose a wakeup
+Address attachment SHALL serialize with observation acceptance via the permanent address guard, bind its order immutably and durably reconcile unresolved matching observations across pending, processing, quarantined and exhausted states with original IDs. Canonical routing SHALL be rechecked under guards before declaring UNKNOWN_ADDRESS.
+#### Scenario: Last unknown-address attempt races attachment
+- **WHEN** a final unresolved attempt and address attachment acquire locks in either order
+- **THEN** the event is requeued or resolves the new association; no completed wakeup can strand it permanently, and terminal/conflict blockers remain intact.
