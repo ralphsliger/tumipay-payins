@@ -37,3 +37,5 @@ Custody and merchant webhooks use HMAC-SHA256 over exact request bytes with exte
 - `112` resource not found; `113` request too large; `114` internal error.
 
 The OpenAPI contract specifies endpoint-specific statuses and retry behavior. No application build, financial integration test or production-readiness claim is made at this stage. Never send real funds to simulator addresses.
+
+Contract lint retains two justified advisories: localhost is the private evaluation endpoint, and no license is declared because the owner has not selected one.

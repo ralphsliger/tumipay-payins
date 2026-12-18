@@ -25,6 +25,8 @@ paths:
       description: |
         Required key scope is (merchant_id,Idempotency-Key), permanently retained.
         Validated fields/defaults and sorted metadata define normalized request hash.
+        Existing keys use their persisted normalization version and original defaults;
+        later default changes or disabled deployments do not invalidate original replay.
         Same key/hash replays exact completed 201 status/body; changed hash is 409/103.
         Duplicate merchant client_order_id with another key is 409/104.
         Concurrent busy creation is 409/105 with Retry-After.
