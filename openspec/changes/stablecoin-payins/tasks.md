@@ -22,7 +22,7 @@
 ## 5. Custody events — dependent on 4
 - [ ] 5.1 Implement bounded raw-byte HMAC validation and authenticated durable inbox/replay/conflict recording.
 - [ ] 5.2 Implement safe leased inbox claims, transfer dedup/fact folding/out-of-order updates and terminal reorg tombstones.
-- [ ] 5.3 Implement unknown-address reconciliation, anomalous amounts/multiple/late/conflicting observations and deterministic expiration races; execute T06–T19,T23 and extra scenarios and record verification evidence (P05).
+- [ ] 5.3 Implement unknown-address reconciliation, anomalous amounts/multiple/late/conflicting observations and deterministic expiration races; execute T06,T07,T09–T12,T15–T19,T23, the confirmation part of T08 and extra scenarios and record verification evidence (P05). Settlement parts of T08 and T13/T14 belong to Phase 6.
 ## 6. Financial settlement — dependent on 5
 - [ ] 6.1 Implement DB-enforced append-only two-legged journals, constrained posting path, typed/asset/merchant/inverse and unique financial checks.
 - [ ] 6.2 Atomically persist eligible settlement/reversal with order/transfer/event/history/outbox under the common order lock.
