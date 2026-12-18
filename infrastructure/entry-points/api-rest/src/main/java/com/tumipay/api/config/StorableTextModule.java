@@ -1,4 +1,4 @@
-package com.tumipay.api.payin;
+package com.tumipay.api.config;
 
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.DeserializationContext;

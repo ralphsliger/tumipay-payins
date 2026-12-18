@@ -1,13 +1,19 @@
 package com.tumipay.api.payin;
 
+import com.fasterxml.jackson.core.exc.StreamConstraintsException;
+import com.fasterxml.jackson.databind.JsonMappingException;
+import com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException;
 import com.tumipay.model.creation.CreationProblem;
 import com.tumipay.model.exception.DomainRuleViolation;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.servlet.NoHandlerFoundException;
@@ -70,12 +76,21 @@ public final class PayInExceptionHandler {
         problem.fields().stream().filter(SAFE_FIELDS::contains).distinct().limit(30).toList());
   }
 
-  @ExceptionHandler(PayInRequestProblem.class)
-  public ResponseEntity<?> representation(PayInRequestProblem problem, HttpServletRequest request) {
-    if (problem.status() == 413) {
+  @ExceptionHandler(HttpMessageNotReadableException.class)
+  public ResponseEntity<?> unreadable(
+      HttpMessageNotReadableException exception, HttpServletRequest request) {
+    if (exception.getMostSpecificCause() instanceof StreamConstraintsException) {
       return response(
           new ErrorSpec(413, "113", "Request too large", "REQUEST_TOO_LARGE"), request, List.of());
     }
+    return response(
+        new ErrorSpec(400, "100", "Invalid request", "INVALID_REQUEST"),
+        request,
+        List.of(rejectedField(exception.getCause())));
+  }
+
+  @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+  public ResponseEntity<?> unsupportedMediaType(HttpServletRequest request) {
     return response(
         new ErrorSpec(415, "100", "Unsupported representation", "INVALID_REQUEST"),
         request,
@@ -98,6 +113,24 @@ public final class PayInExceptionHandler {
   public ResponseEntity<?> internal(HttpServletRequest request) {
     return response(
         new ErrorSpec(500, "114", "Internal error", "INTERNAL_ERROR"), request, List.of());
+  }
+
+  private static String rejectedField(Throwable cause) {
+    if (!(cause instanceof JsonMappingException mapping)
+        || cause instanceof UnrecognizedPropertyException) {
+      return "body";
+    }
+    List<String> names =
+        mapping.getPath().stream()
+            .map(JsonMappingException.Reference::getFieldName)
+            .filter(Objects::nonNull)
+            .limit(2)
+            .toList();
+    String nested = String.join(".", names);
+    if (SAFE_FIELDS.contains(nested)) {
+      return nested;
+    }
+    return names.isEmpty() || !SAFE_FIELDS.contains(names.getFirst()) ? "body" : names.getFirst();
   }
 
   private static ResponseEntity<?> response(

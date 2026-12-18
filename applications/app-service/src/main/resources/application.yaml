@@ -25,11 +25,6 @@ spring:
       ddl-auto: validate
   jackson:
     property-naming-strategy: SNAKE_CASE
-    deserialization:
-      fail-on-unknown-properties: true
-      fail-on-trailing-tokens: true
-    parser:
-      strict-duplicate-detection: true
 management:
   endpoints:
     web:

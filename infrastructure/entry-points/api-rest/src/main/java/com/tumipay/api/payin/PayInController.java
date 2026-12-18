@@ -1,11 +1,9 @@
 package com.tumipay.api.payin;
 
-import com.tumipay.model.creation.CreationDetails;
 import com.tumipay.model.creation.CreationOutcome;
 import com.tumipay.usecase.creation.CreatePayInUseCase;
 import com.tumipay.usecase.payin.QueryPayInUseCase;
 import jakarta.servlet.http.HttpServletRequest;
-import java.io.IOException;
 import java.net.URI;
 import java.util.List;
 import java.util.Set;
@@ -15,6 +13,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -32,11 +32,14 @@ public final class PayInController {
     this.replies = replies;
   }
 
-  @PostMapping
-  public ResponseEntity<?> create(HttpServletRequest request) throws IOException {
+  @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
+  public ResponseEntity<?> create(
+      @RequestBody CreatePayInRequest body,
+      @RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey,
+      HttpServletRequest request) {
     PayInRequestValues.query(request, Set.of());
-    CreationDetails details = CreationJsonReader.read(request);
-    CreationOutcome outcome = creation.execute(details, request.getHeader("Idempotency-Key"));
+    CreationOutcome outcome =
+        creation.execute(CreationRequestMapper.toDetails(body), idempotencyKey);
     return switch (outcome.status()) {
       case ALLOCATED, PERMANENT_FAILURE -> completed(outcome.payInId());
       case BUSY ->

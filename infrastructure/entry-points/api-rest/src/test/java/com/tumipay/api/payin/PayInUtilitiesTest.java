@@ -6,6 +6,7 @@ import static com.tumipay.api.payin.PayInHttpFixture.TRANSFER;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.fasterxml.jackson.core.exc.StreamConstraintsException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tumipay.model.creation.CreationDetails;
@@ -13,6 +14,9 @@ import com.tumipay.model.creation.CreationProblem;
 import com.tumipay.model.payin.PayInChange;
 import com.tumipay.model.payin.query.HistoryPage;
 import com.tumipay.model.payin.query.TransferPage;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
@@ -21,9 +25,11 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.springframework.mock.web.MockHttpServletRequest;
 
 class PayInUtilitiesTest {
+
+  private static final ObjectMapper STRICT_JSON = PayInHttpFixture.strictJson();
+
   @Test
   void replyDefensivelyCopiesInputAndOutput() {
     byte[] source = {1, 2, 3};
@@ -105,14 +111,11 @@ class PayInUtilitiesTest {
 
   @Test
   void defaultsArePureAndWalletIsNormalized() throws Exception {
-    MockHttpServletRequest request =
-        request(
-            PayInHttpFixture.BODY.replace(
-                "\"email\":\"payer@example.com\"",
-                "\"email\":\"payer@example.com\",\"declared_wallet\":\"0x"
-                    + "A".repeat(40)
-                    + "\""));
-    CreationDetails details = CreationJsonReader.read(request);
+    String body =
+        PayInHttpFixture.BODY.replace(
+            "\"email\":\"payer@example.com\"",
+            "\"email\":\"payer@example.com\",\"declared_wallet\":\"0x" + "A".repeat(40) + "\"");
+    CreationDetails details = details(body.getBytes(StandardCharsets.UTF_8));
     assertThat(details.description()).isEmpty();
     assertThat(details.metadata()).isEmpty();
     assertThat(details.expirationMinutes().isEmpty()).isTrue();
@@ -139,24 +142,16 @@ class PayInUtilitiesTest {
   }
 
   @Test
-  void acceptsExactByteLimitAndRejectsOversizedUnknownLengthStream() throws Exception {
+  void acceptsExactByteLimitAndStopsReadingOversizedStreams() throws Exception {
     String padded =
         PayInHttpFixture.BODY
             + " ".repeat(32768 - PayInHttpFixture.BODY.getBytes(StandardCharsets.UTF_8).length);
-    assertThat(CreationJsonReader.read(request(padded))).isEqualTo(PayInHttpFixture.details());
-    MockHttpServletRequest unknownLength =
-        new MockHttpServletRequest() {
-          @Override
-          public long getContentLengthLong() {
-            return -1;
-          }
-        };
-    unknownLength.setContentType("application/json");
-    unknownLength.setContent(" ".repeat(32769).getBytes(StandardCharsets.UTF_8));
-    assertThatThrownBy(() -> CreationJsonReader.read(unknownLength))
-        .isInstanceOfSatisfying(
-            PayInRequestProblem.class,
-            (PayInRequestProblem problem) -> assertThat(problem.status()).isEqualTo(413));
+    assertThat(details(padded.getBytes(StandardCharsets.UTF_8)))
+        .isEqualTo(PayInHttpFixture.details());
+    InputStream oversized =
+        new ByteArrayInputStream((padded + " ").getBytes(StandardCharsets.UTF_8));
+    assertThatThrownBy(() -> STRICT_JSON.readValue(oversized, CreatePayInRequest.class))
+        .isInstanceOf(StreamConstraintsException.class);
   }
 
   @Test
@@ -206,10 +201,7 @@ class PayInUtilitiesTest {
         .isInstanceOf(IllegalArgumentException.class);
   }
 
-  private static MockHttpServletRequest request(String body) {
-    MockHttpServletRequest request = new MockHttpServletRequest();
-    request.setContentType("application/json");
-    request.setContent(body.getBytes(StandardCharsets.UTF_8));
-    return request;
+  private static CreationDetails details(byte[] body) throws IOException {
+    return CreationRequestMapper.toDetails(STRICT_JSON.readValue(body, CreatePayInRequest.class));
   }
 }

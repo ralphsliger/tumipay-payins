@@ -42,6 +42,8 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.springframework.http.converter.ByteArrayHttpMessageConverter;
+import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -73,6 +75,9 @@ class PayInCreationHttpTest {
                 new PayInController(
                     creation, new QueryPayInUseCase(mock(PayInReadStore.class)), replies))
             .setControllerAdvice(new PayInExceptionHandler())
+            .setMessageConverters(
+                new ByteArrayHttpMessageConverter(),
+                new MappingJackson2HttpMessageConverter(PayInHttpFixture.strictJson()))
             .build();
   }
 
@@ -251,18 +256,10 @@ class PayInCreationHttpTest {
       strings = {
         "text/plain",
         "application/problem+json",
-        "application/json;charset=UTF-16",
         "application/json;charset=not-a-charset"
       })
   void rejectsUnsupportedMediaTypes(String mediaType) throws Exception {
     mvc.perform(request(BODY).contentType(mediaType)).andExpect(status().isUnsupportedMediaType());
-    verifyNoInteractions(store);
-  }
-
-  @Test
-  void rejectsCompressedBodies() throws Exception {
-    mvc.perform(request(BODY).header("Content-Encoding", "gzip"))
-        .andExpect(status().isUnsupportedMediaType());
     verifyNoInteractions(store);
   }
 

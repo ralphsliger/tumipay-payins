@@ -1,5 +1,7 @@
 package com.tumipay.api.payin;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.tumipay.api.config.StrictJsonConfiguration;
 import com.tumipay.model.asset.AssetDeployment;
 import com.tumipay.model.asset.ConfirmationPolicy;
 import com.tumipay.model.asset.SupportedAsset;
@@ -24,6 +26,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.UUID;
+import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
 
 final class PayInHttpFixture {
   static final UUID MERCHANT = UUID.fromString("11111111-1111-4111-8111-111111111111");
@@ -52,6 +55,12 @@ final class PayInHttpFixture {
       """;
 
   private PayInHttpFixture() {}
+
+  static ObjectMapper strictJson() {
+    Jackson2ObjectMapperBuilder builder = Jackson2ObjectMapperBuilder.json();
+    StrictJsonConfiguration.configure(builder);
+    return builder.build();
+  }
 
   static CreationDetails details() {
     return new CreationDetails(
