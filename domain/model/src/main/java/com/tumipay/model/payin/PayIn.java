@@ -142,6 +142,16 @@ public final class PayIn {
     return recordEligibleObservation(transfer, processedAt);
   }
 
+  public PayInChange holdUnverifiableObservation(TransferIdentity identity, Instant processedAt) {
+    processedAt = requireTime(processedAt);
+    Objects.requireNonNull(identity);
+    if (snapshot.depositAddress().isEmpty()
+        || !identity.networkCode().equals(terms().asset().deployment().networkCode())) {
+      throw new DomainRuleViolation("Observation must target this pay-in network and address");
+    }
+    return quarantine(HoldReason.INVALID_ASSET_NETWORK, identity, processedAt);
+  }
+
   private PayInChange recordEligibleObservation(OnChainTransfer transfer, Instant processedAt) {
     boolean confirmed = transfer.isConfirmedBy(terms().asset().confirmationPolicy());
     PayInState target = confirmed ? PayInState.CONFIRMED : PayInState.DETECTED;

@@ -12,6 +12,7 @@ import com.tumipay.model.fixture.PayInFixture;
 import com.tumipay.model.transfer.ChainAddress;
 import com.tumipay.model.transfer.OnChainTransfer;
 import com.tumipay.model.transfer.TransferFacts;
+import com.tumipay.model.transfer.TransferIdentity;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -354,5 +355,34 @@ class PayInLifecycleTest {
     assertThatThrownBy(() -> confirmed.expire(PayInFixture.CREATED_AT))
         .isInstanceOf(DomainRuleViolation.class);
     assertThat(confirmed.state()).isEqualTo(PayInState.CONFIRMED);
+  }
+
+  @Test
+  void holdsOrderForAnObservationWhoseDeploymentCannotBeVerified() {
+    PayInChange change =
+        PayInFixture.awaiting()
+            .holdUnverifiableObservation(
+                OnChainTransferFixture.identity(), PayInFixture.PROCESSED_AT);
+
+    assertThat(change.payIn().state()).isEqualTo(PayInState.ON_HOLD);
+    assertThat(change.payIn().holdReasons()).containsExactly(HoldReason.INVALID_ASSET_NETWORK);
+    assertThat(change.payIn().snapshot().candidate()).contains(OnChainTransferFixture.identity());
+  }
+
+  @Test
+  void unverifiableObservationRequiresAnAssignedAddressOnTheOrderNetwork() {
+    TransferIdentity polygon = TransferIdentity.evm("POLYGON", "0x" + "a".repeat(64), 0);
+
+    assertThatThrownBy(
+            () ->
+                PayInFixture.created()
+                    .holdUnverifiableObservation(
+                        OnChainTransferFixture.identity(), PayInFixture.PROCESSED_AT))
+        .isInstanceOf(DomainRuleViolation.class);
+    assertThatThrownBy(
+            () ->
+                PayInFixture.awaiting()
+                    .holdUnverifiableObservation(polygon, PayInFixture.PROCESSED_AT))
+        .isInstanceOf(DomainRuleViolation.class);
   }
 }
