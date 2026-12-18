@@ -6,9 +6,11 @@
     "node": ">=22.20.0"
   },
   "scripts": {
-    "lint:api": "redocly lint api/openapi.yaml"
+    "lint:api": "redocly lint api/openapi.yaml",
+    "validate:spec": "openspec validate stablecoin-payins --strict"
   },
   "devDependencies": {
+    "@fission-ai/openspec": "2.4.1",
     "@redocly/cli": "2.97.0"
   }
 }

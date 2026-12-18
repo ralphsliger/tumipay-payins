@@ -31,10 +31,16 @@ jobs:
           import subprocess
           paths = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
           markdown = [p for p in paths if p.lower().endswith((".md", ".markdown", ".mdx", ".mdown"))]
-          assert markdown == ["README.md"], markdown
+          unexpected = [p for p in markdown if p != "README.md" and not p.startswith("openspec/changes/")]
+          assert not unexpected, unexpected
+          assert "openspec/config.yaml" not in paths
           PY
       - name: Install pinned contract tooling without lifecycle scripts
         run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Validate OpenSpec specification
+        env:
+          OPENSPEC_TELEMETRY: "0"
+        run: npm run validate:spec
       - name: Validate API contract
         run: npm run lint:api
       - name: Compile and execute all quality gates

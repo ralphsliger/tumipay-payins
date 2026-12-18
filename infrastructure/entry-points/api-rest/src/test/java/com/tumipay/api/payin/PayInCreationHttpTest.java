@@ -251,6 +251,16 @@ class PayInCreationHttpTest {
     verifyNoInteractions(store);
   }
 
+  @Test
+  void rejectsNestedStructureWhereSchemaExpectsValueBeforeParserBound() throws Exception {
+    String nested = "{\"metadata\":" + "[".repeat(8) + "]".repeat(8) + "}";
+    MvcResult result = mvc.perform(request(nested)).andExpect(status().isBadRequest()).andReturn();
+    assertThat(result.getResponse().getContentAsString())
+        .contains("\"response_code\":\"100\"")
+        .contains("\"fields\":[\"metadata\"]");
+    verifyNoInteractions(store);
+  }
+
   @ParameterizedTest
   @ValueSource(
       strings = {
