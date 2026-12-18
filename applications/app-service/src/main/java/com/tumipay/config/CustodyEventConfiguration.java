@@ -1,0 +1,64 @@
+package com.tumipay.config;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.tumipay.api.custodyevent.CustodySignatureVerifier;
+import com.tumipay.jpa.custodyevent.JpaCustodyEventRepository;
+import com.tumipay.jpa.custodyevent.JpaCustodyEventWork;
+import com.tumipay.jpa.registry.JpaAssetRegistry;
+import com.tumipay.usecase.ingestcustodyevent.IngestCustodyEventUseCase;
+import com.tumipay.usecase.processcustodyevents.ProcessCustodyEventsUseCase;
+import jakarta.persistence.EntityManager;
+import java.time.Clock;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.transaction.PlatformTransactionManager;
+
+@Configuration(proxyBeanMethods = false)
+public class CustodyEventConfiguration {
+
+  @Bean
+  public CustodySignatureVerifier custodySignatureVerifier(CustodyEventProperties properties) {
+    return new CustodySignatureVerifier(properties.webhookSecretBytes());
+  }
+
+  @Bean
+  public IngestCustodyEventUseCase ingestCustodyEventUseCase(
+      EntityManager payInEntityManager,
+      PlatformTransactionManager transactions,
+      JpaAssetRegistry assetRegistry,
+      Clock clock,
+      CustodyEventProperties properties) {
+    return new IngestCustodyEventUseCase(
+        new JpaCustodyEventRepository(payInEntityManager, transactions),
+        assetRegistry,
+        clock,
+        properties.providerCode());
+  }
+
+  @Bean
+  public ProcessCustodyEventsUseCase processCustodyEventsUseCase(
+      EntityManager payInEntityManager,
+      PlatformTransactionManager transactions,
+      JpaAssetRegistry assetRegistry,
+      Clock clock,
+      ObjectMapper json,
+      CustodyEventProperties properties) {
+    return new ProcessCustodyEventsUseCase(
+        new JpaCustodyEventWork(
+            payInEntityManager,
+            transactions,
+            assetRegistry,
+            clock,
+            new JsonCreationPayloads(json),
+            properties.attempts(),
+            properties.lease()),
+        clock,
+        properties.batchSize(),
+        properties.attempts());
+  }
+
+  @Bean
+  CustodyEventProcessingJob custodyEventProcessingJob(ProcessCustodyEventsUseCase processing) {
+    return new CustodyEventProcessingJob(processing);
+  }
+}

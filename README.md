@@ -1,7 +1,7 @@
 # TumiPay stablecoin pay-ins
 Technical assessment for a stablecoin payment orchestrator that receives custody observations and recognizes merchant credit through a double-entry ledger.
 
-**Status:** the Java 21 foundation, pure domain and pay-in creation/query flow are implemented and tested: durable idempotent creation with exact response replay, crash-safe deposit-address allocation through a deterministic custody simulator, bounded recovery and paginated pay-in reads on PostgreSQL. Custody event ingestion, ledger settlement, merchant balances and webhook delivery are not implemented yet. This is not a completed payment service.
+**Status:** the Java 21 foundation, pure domain and pay-in creation/query flow are implemented and tested: durable idempotent creation with exact response replay, crash-safe deposit-address allocation through a deterministic custody simulator, bounded recovery and paginated pay-in reads on PostgreSQL. Authenticated custody event ingestion and folding into detected, confirmed or held orders are implemented. Ledger settlement, merchant balances and webhook delivery are not implemented yet. This is not a completed payment service.
 ## Scope and technology
 The foundation uses Java 21, Spring Boot 3.5.16/MVC, Bancolombia Clean Architecture scaffold 3.27.0, checksum-pinned Gradle Wrapper 8.14.3, PostgreSQL 17.12 and Flyway. Domain modules remain independent of HTTP, persistence and Spring. Runtime/test library versions are BOM-managed and Gradle dependency-locked.
 
@@ -14,14 +14,14 @@ This compiles the modules and executes unit, standalone HTTP, architecture, Chec
 
 Run `npm ci --ignore-scripts` and `npm run lint:api` for the pinned contract validator. Merged coverage is generated under `build/reports/jacoco/jacocoMergedReport/`; it covers implemented code, not distributed financial correctness.
 ## Run the foundation locally
-Copy `.env.example` to `.env` and set distinct nonempty runtime and migration passwords locally, plus `WEBHOOK_ALLOWED_HOSTS` (comma-separated exact HTTPS hosts accepted as `webhook_url`). `CUSTODY_SIMULATOR_MODE` (`SUCCESS`, `TEMPORARY_FAILURE` or `PERMANENT_FAILURE`) is an operator setting for exercising allocation failures. Do not commit credentials. Build with `./gradlew :app-service:bootJar`, then run `docker compose up --build -d`.
+Copy `.env.example` to `.env` and set distinct nonempty runtime and migration passwords locally, plus `WEBHOOK_ALLOWED_HOSTS` (comma-separated exact HTTPS hosts accepted as `webhook_url`). `CUSTODY_SIMULATOR_MODE` (`SUCCESS`, `TEMPORARY_FAILURE` or `PERMANENT_FAILURE`) is an operator setting for exercising allocation failures. `CUSTODY_WEBHOOK_SECRET` (at least 32 bytes) authenticates custody events. Do not commit credentials. Build with `./gradlew :app-service:bootJar`, then run `docker compose up --build -d`.
 
 The application binds to localhost port 8080; PostgreSQL binds to localhost port 5432. `HTTP_PORT` and `DATABASE_PORT` may override host ports. Inspect `/actuator/health` and `/openapi.yaml`. `docker compose down` stops services without deleting the database volume. Initial role credentials are applied only to a fresh database volume; rotate existing credentials explicitly rather than deleting data.
 
-The runtime role reads the registry, inserts immutable creation evidence and updates only order state, idempotency and allocation work; it cannot rewrite history or redrive exhausted allocation. Flyway uses separate migration credentials. Container images are version-and-digest pinned, the application runs non-root, and the build context is allowlisted to the executable JAR and Dockerfile.
+The runtime role reads the registry, inserts immutable creation and event evidence and updates only order state, idempotency, allocation and event work; database triggers keep transfer facts immutable and confirmations monotonic; it cannot rewrite history or redrive exhausted allocation. Flyway uses separate migration credentials. Container images are version-and-digest pinned, the application runs non-root, and the build context is allowlisted to the executable JAR and Dockerfile.
 This private local profile supplies migration credentials at startup; production should run migrations separately.
 ## Business API contract
-The [OpenAPI 3 contract](api/openapi.yaml) defines these endpoints and their exact schemas, examples, headers and HTTP responses. The four pay-in endpoints are implemented; the balance and custody-event endpoints are planned:
+The [OpenAPI 3 contract](api/openapi.yaml) defines these endpoints and their exact schemas, examples, headers and HTTP responses. The four pay-in endpoints and custody event ingestion are implemented; the balance endpoint is planned:
 - `POST /api/v1/pay-ins`: create or recover an order using a merchant-scoped `Idempotency-Key`.
 - `GET /api/v1/pay-ins/{pay_in_id}`: current order with bounded transfer/history pages.
 - `GET /api/v1/pay-ins/{pay_in_id}/transfers`: paginated associated transfers.
@@ -32,6 +32,8 @@ The [OpenAPI 3 contract](api/openapi.yaml) defines these endpoints and their exa
 JSON uses snake_case. Monetary amounts are integer strings in minor units with explicit precision. Success uses `response_code: "000"`, `response_message: "Successful operation"` and a variable `payload`.
 ## Creation and recovery
 A new order is committed with its history, notification intent and idempotency record before the custody simulator is called; the call runs outside any database transaction. Completion re-checks a lease fencing token, so a stalled worker cannot overwrite a newer result. A temporary custody failure returns `503` (`109`) with `Retry-After` and the durable `pay_in_id`; a background job retries in bounded batches with capped backoff and stops after eight attempts, leaving the order queryable for an audited operator redrive instead of marking it failed. A permanent failure is stored as `FAILED` with a replayable `502` (`110`). Replays with the same key return the originally stored bytes.
+## Custody events
+The endpoint reads at most 32768 bytes, verifies `X-Custody-Signature` (`sha256=` and the lowercase hex HMAC-SHA256 of the exact body) in constant time and only then parses the JSON. A `202` means the event is durably stored in the inbox, not settled. Repeating the same bytes returns the original receipt; changed bytes for a known event ID return `409` (`108`) and mark the transfer as conflicting. Events for unknown networks, assets or addresses are accepted and quarantined. A background worker claims bounded batches with a fenced lease and folds each event into the transfer and order: first observations detect, confirmations confirm, anomalous or late amounts and reorganizations hold the order with explicit reasons. Events for an address that is not yet known are retried with capped backoff and woken when that address is allocated.
 ## Financial rules
 - Commit the order before requesting its address. Custody calls run outside database transactions and reuse a stable request identity for recovery.
 - Identify EVM transfers by network, transaction hash and log index, independently of provider event IDs.
@@ -44,7 +46,7 @@ A new order is committed with its history, notification intent and idempotency r
 
 Payment timing uses immutable transfer `occurred_at`, not notification arrival time. Domain timestamps are truncated to UTC microseconds before comparison and persistence; authenticated raw receipt bytes remain unchanged. Delayed on-time observations remain eligible only when identity, quarantine and prior-settlement guards permit them.
 ## Security
-Planned custody and merchant webhooks use HMAC-SHA256 over exact request bytes with external secrets. Merchant destinations require allowlisted HTTPS and connection-level SSRF/DNS-rebinding protection. No payer data or secrets belong in logs or error responses. Merchant UUIDs are not authorization; use a private evaluation environment.
+Custody events and planned merchant webhooks use HMAC-SHA256 over exact request bytes with external secrets. Merchant destinations require allowlisted HTTPS and connection-level SSRF/DNS-rebinding protection. No payer data or secrets belong in logs or error responses. Merchant UUIDs are not authorization; use a private evaluation environment.
 ## Error codes
 - `100` invalid request; `101` unsupported asset/network; `102` merchant not found.
 - `103` idempotency conflict; `104` client-order conflict; `105` creation in progress.
@@ -52,6 +54,6 @@ Planned custody and merchant webhooks use HMAC-SHA256 over exact request bytes w
 - `109` temporary custody failure; `110` permanent custody failure; `111` storage unavailable.
 - `112` resource not found; `113` request too large; `114` internal error.
 
-The OpenAPI contract specifies endpoint-specific statuses and retry behavior. Domain tests verify in-memory financial rules; pay-in creation, recovery and queries are verified against PostgreSQL. Database-enforced accounting, event ingestion and notification delivery remain pending. Never send real funds to simulator addresses.
+The OpenAPI contract specifies endpoint-specific statuses and retry behavior. Domain tests verify in-memory financial rules; pay-in creation, recovery and queries are verified against PostgreSQL. Event ingestion and folding are verified against PostgreSQL, including concurrency, replay and reorganization ordering. Database-enforced accounting and notification delivery remain pending. Never send real funds to simulator addresses.
 
 Contract lint retains two justified advisories: localhost is the private evaluation endpoint, and no license is declared because the owner has not selected one.

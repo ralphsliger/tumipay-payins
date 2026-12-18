@@ -1,8 +1,12 @@
 package com.tumipay.api.payin;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.exc.StreamConstraintsException;
 import com.fasterxml.jackson.databind.JsonMappingException;
 import com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException;
+import com.tumipay.api.custodyevent.CustodyEventTooLarge;
+import com.tumipay.api.custodyevent.InvalidCustodySignature;
+import com.tumipay.api.custodyevent.ProviderEventConflict;
 import com.tumipay.model.creation.CreationProblem;
 import com.tumipay.model.exception.DomainRuleViolation;
 import jakarta.servlet.http.HttpServletRequest;
@@ -49,7 +53,19 @@ public final class PayInExceptionHandler {
           "payer.document_number",
           "payer.full_name",
           "payer.email",
-          "payer.declared_wallet");
+          "payer.declared_wallet",
+          "event_id",
+          "event_type",
+          "tx_hash",
+          "log_index",
+          "from_address",
+          "to_address",
+          "token_contract",
+          "amount",
+          "block_number",
+          "confirmations",
+          "occurred_at",
+          "event_at");
 
   @ExceptionHandler(CreationProblem.class)
   public ResponseEntity<?> creation(CreationProblem problem, HttpServletRequest request) {
@@ -87,6 +103,39 @@ public final class PayInExceptionHandler {
         new ErrorSpec(400, "100", "Invalid request", "INVALID_REQUEST"),
         request,
         List.of(rejectedField(exception.getCause())));
+  }
+
+  @ExceptionHandler(JsonProcessingException.class)
+  public ResponseEntity<?> unreadableEvent(
+      JsonProcessingException exception, HttpServletRequest request) {
+    if (exception instanceof StreamConstraintsException) {
+      return response(
+          new ErrorSpec(413, "113", "Request too large", "REQUEST_TOO_LARGE"), request, List.of());
+    }
+    return response(
+        new ErrorSpec(400, "100", "Invalid request", "INVALID_REQUEST"),
+        request,
+        List.of(rejectedField(exception)));
+  }
+
+  @ExceptionHandler(CustodyEventTooLarge.class)
+  public ResponseEntity<?> tooLarge(HttpServletRequest request) {
+    return response(
+        new ErrorSpec(413, "113", "Request too large", "REQUEST_TOO_LARGE"), request, List.of());
+  }
+
+  @ExceptionHandler(InvalidCustodySignature.class)
+  public ResponseEntity<?> invalidSignature(HttpServletRequest request) {
+    return response(
+        new ErrorSpec(401, "107", "Invalid signature", "INVALID_SIGNATURE"), request, List.of());
+  }
+
+  @ExceptionHandler(ProviderEventConflict.class)
+  public ResponseEntity<?> providerEventConflict(HttpServletRequest request) {
+    return response(
+        new ErrorSpec(409, "108", "Provider event conflict", "PROVIDER_EVENT_CONFLICT"),
+        request,
+        List.of());
   }
 
   @ExceptionHandler(HttpMediaTypeNotSupportedException.class)

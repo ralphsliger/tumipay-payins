@@ -48,3 +48,10 @@ tumipay:
     recovery-interval: 5s
     allocation-attempts: 8
     allocation-lease: 30s
+  custody-events:
+    provider-code: SIMULATED_CUSTODY
+    webhook-secret: ${CUSTODY_WEBHOOK_SECRET}
+    batch-size: 20
+    attempts: 8
+    lease: 30s
+    processing-interval: 1s
