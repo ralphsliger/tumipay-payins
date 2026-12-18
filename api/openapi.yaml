@@ -1,0 +1,742 @@
+openapi: 3.0.3
+info:
+  title: TumiPay simulated stablecoin pay-ins
+  version: 0.1.0
+  description: |
+    Initial review contract, not an implemented API. Synthetic data only.
+    Never send real funds. No user authentication; merchant_id is not authorization.
+    Private evaluation deployment only. All monetary fields are integer strings.
+    Success is response_code "000" and response_message "Successful operation".
+    Error dictionary: README.md#error-codes. Maximum request size 32768 bytes.
+servers:
+  - url: http://localhost:8080
+    description: Private local evaluation
+security: []
+tags:
+  - {name: Pay-ins, description: Creation and bounded pay-in read models}
+  - {name: Balances, description: Liability derived exclusively from ledger}
+  - {name: Custody, description: Authenticated simulated provider observations}
+paths:
+  /api/v1/pay-ins:
+    post:
+      operationId: createPayIn
+      tags: [Pay-ins]
+      summary: Create or recover a merchant pay-in
+      description: |
+        Required key scope is (merchant_id,Idempotency-Key), permanently retained.
+        Validated fields/defaults and sorted metadata define normalized request hash.
+        Same key/hash replays exact completed 201 status/body; changed hash is 409/103.
+        Duplicate merchant client_order_id with another key is 409/104.
+        Concurrent busy creation is 409/105 with Retry-After.
+        Commit CREATED before CustodyProvider allocation outside a DB transaction.
+        Transient allocation failure is 503/109 with pay_in_id; retry SAME key.
+        Permanent failure persists FAILED and replayable 502/110.
+        201 always includes an address. If allocation finishes after expiry,
+        report EXPIRED with instructions not to pay; never reset the deadline.
+        Completed replay is an original snapshot; GET returns current state.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Merchant-scoped immutable operation identity
+          schema: {type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9._:-]+$'}
+          example: synthetic-order-001
+        - $ref: '#/components/parameters/Correlation'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreatePayIn'}
+            examples:
+              hundredUsdc: {$ref: '#/components/examples/Creation'}
+      responses:
+        '201':
+          description: Assigned deposit address and truthful instructions; identical completed replay
+          headers:
+            Location:
+              description: Current order lookup URL
+              schema: {type: string}
+              example: /api/v1/pay-ins/22222222-2222-4222-8222-222222222222
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CreatedEnvelope'}
+              examples:
+                awaiting: {$ref: '#/components/examples/Created'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '422': {$ref: '#/components/responses/Unsupported'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '502': {$ref: '#/components/responses/CustodyFailure'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      callbacks:
+        stateChange:
+          '{$request.body#/webhook_url}':
+            post:
+              operationId: receiveMerchantNotification
+              tags: [Pay-ins]
+              summary: Merchant receives signed at-least-once state update
+              description: |
+                HMAC-SHA256 of stored exact UTF-8 bytes, external per-merchant secret.
+                Signature header sha256=<64 lowercase hex>. Do not reserialize.
+                Stable notification_id/body across retries; merchant deduplicates ID
+                and ignores stale per-order sequence. HTTP is not exactly once.
+                2xx succeeds; transport/408/425/429/5xx retry; other 4xx/redirects fail.
+                Default eight total attempts, full-jitter base 1s cap300s backoff,
+                connect2s and total5s timeouts. Exact allowlisted safe HTTPS only.
+              security: []
+              parameters:
+                - name: X-TumiPay-Signature
+                  in: header
+                  required: true
+                  description: Exact-body HMAC, not the secret itself
+                  schema: {type: string, pattern: '^sha256=[a-f0-9]{64}$'}
+                - name: X-Notification-Id
+                  in: header
+                  required: true
+                  description: Stable notification identity
+                  schema: {type: string, format: uuid}
+              requestBody:
+                required: true
+                content:
+                  application/json:
+                    schema: {$ref: '#/components/schemas/Notification'}
+                    examples:
+                      settled: {$ref: '#/components/examples/Notification'}
+              responses:
+                '200': {description: Merchant durably accepted or already deduplicated}
+                '400': {description: Permanent rejection recorded as delivery failure}
+                '429': {description: Merchant throttling triggers bounded retry}
+                '500': {description: Merchant failure triggers bounded retry}
+  /api/v1/pay-ins/{pay_in_id}:
+    parameters:
+      - $ref: '#/components/parameters/PayInId'
+      - $ref: '#/components/parameters/Correlation'
+    get:
+      operationId: getPayIn
+      tags: [Pay-ins]
+      summary: Read order with first transfer and history pages
+      description: Consistent snapshot with at most20 items per association and separate continuation cursors; no payer PII
+      responses:
+        '200':
+          description: Current order; deposit_address can be null before allocation
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DetailEnvelope'}
+              examples:
+                awaiting: {$ref: '#/components/examples/Detail'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/pay-ins/{pay_in_id}/transfers:
+    parameters:
+      - $ref: '#/components/parameters/PayInId'
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Cursor'
+    get:
+      operationId: listPayInTransfers
+      tags: [Pay-ins]
+      summary: Read bounded transfer page
+      description: Parent-scoped keyset by recorded_at and transfer_id; no unbounded collection
+      responses:
+        '200':
+          description: Associated transfers and nullable next_cursor
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TransfersEnvelope'}
+              examples:
+                detected: {$ref: '#/components/examples/Transfers'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/pay-ins/{pay_in_id}/state-history:
+    parameters:
+      - $ref: '#/components/parameters/PayInId'
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Cursor'
+    get:
+      operationId: listPayInStateHistory
+      tags: [Pay-ins]
+      summary: Read ordered immutable state history
+      description: Keyset by sequence; includes separate CONFIRMED/SETTLED and compensation history
+      responses:
+        '200':
+          description: History and nullable next_cursor
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/HistoryEnvelope'}
+              examples:
+                created: {$ref: '#/components/examples/History'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/merchants/{merchant_id}/balances/{asset_code}:
+    get:
+      operationId: getMerchantAssetBalance
+      tags: [Balances]
+      summary: Derive merchant balance per asset from ledger
+      description: |
+        Credits minus debits of merchant liability across networks. Rescale exactly
+        to maximum configured deployment decimals for this asset. No-entry balance
+        is "0". Never sum differently denominated minor-unit integers directly.
+      parameters:
+        - name: merchant_id
+          in: path
+          required: true
+          description: Configured synthetic merchant, not authentication
+          schema: {type: string, format: uuid}
+        - name: asset_code
+          in: path
+          required: true
+          description: Registered asset identity
+          schema: {$ref: '#/components/schemas/Asset'}
+      responses:
+        '200':
+          description: Snapshot ledger-derived balance
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BalanceEnvelope'}
+              example:
+                response_code: '000'
+                response_message: Successful operation
+                payload: {merchant_id: 11111111-1111-4111-8111-111111111111, asset_code: USDC, balance: '100000000', decimals: 6}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/custody/events:
+    post:
+      operationId: ingestCustodyEvent
+      tags: [Custody]
+      summary: Authenticate and durably accept transfer observation
+      description: |
+        X-Custody-Signature = sha256= + lowercase hex HMAC-SHA256(secret, raw_body).
+        Sign exact transmitted bytes; no whitespace normalization/reserialization.
+        External configured provider secret; strict digest decoding/constant-time compare.
+        Maximum32768 bytes; only identity content encoding. Authenticate before parsing.
+        Same provider/event_id and bytes returns original receipt; changed bytes
+        durably record conflict and return409. Ingestion success means inbox commit,
+        never settlement. Unknown address/deployment is accepted for quarantine.
+        EVM identity is (network,lowercase tx_hash,log_index), independent of event ID.
+        occurred_at is immutable transfer time; event_at is observation emission time.
+        Reorg is terminal for this identity; no automatic re-inclusion.
+      security:
+        - CustodyHmac: []
+      parameters:
+        - $ref: '#/components/parameters/Correlation'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CustodyEvent'}
+            examples:
+              detected: {$ref: '#/components/examples/Detected'}
+              confirmed: {$ref: '#/components/examples/Confirmed'}
+              reorged: {$ref: '#/components/examples/Reorged'}
+      responses:
+        '202':
+          description: Durable inbox recorded; same bytes reuse original receipt
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReceiptEnvelope'}
+              example:
+                response_code: '000'
+                response_message: Successful operation
+                payload: {receipt_id: 33333333-3333-4333-8333-333333333333, event_id: synthetic-event-001, accepted_at: '2026-12-18T12:02:01Z'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401':
+          description: Missing/malformed/invalid signature, code107
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {response_code: '107', response_message: Invalid signature, payload: {error: INVALID_SIGNATURE, correlation_id: synthetic-001, fields: []}}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415':
+          description: Unsupported content type or compressed body, code100
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {response_code: '100', response_message: Unsupported representation, payload: {error: INVALID_REQUEST, correlation_id: synthetic-001, fields: []}}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+components:
+  securitySchemes:
+    CustodyHmac:
+      type: apiKey
+      in: header
+      name: X-Custody-Signature
+      description: HMAC of raw body as sha256=<64 lowercase hex>; secret is never transmitted
+  parameters:
+    PayInId:
+      name: pay_in_id
+      in: path
+      required: true
+      description: Application-assigned order UUID
+      schema: {type: string, format: uuid}
+    Correlation:
+      name: X-Correlation-Id
+      in: header
+      description: Safe correlation identifier generated if absent, not an idempotency key
+      schema: {type: string, maxLength: 64, pattern: '^[A-Za-z0-9._:-]{1,64}$'}
+    Limit:
+      name: limit
+      in: query
+      description: Bounded page size
+      schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+    Cursor:
+      name: cursor
+      in: query
+      description: Opaque URL-safe endpoint/parent-scoped keyset cursor
+      schema: {type: string, minLength: 1, maxLength: 512, pattern: '^[A-Za-z0-9_-]+$'}
+  schemas:
+    Asset: {type: string, enum: [USDC, USDT]}
+    Network: {type: string, enum: [ETHEREUM, POLYGON]}
+    Amount:
+      type: string
+      pattern: '^[1-9][0-9]{0,77}$'
+      maxLength: 78
+      description: Positive minor units <=2^256-1 and deployment limit; no decimal/exponent/leading zeros
+      example: '100000000'
+    Address:
+      type: string
+      pattern: '^0x[0-9a-fA-F]{40}$'
+      description: Synthetic EVM address, normalized lowercase for identity; never real-funds instructions
+    Hash: {type: string, pattern: '^0x[0-9a-fA-F]{64}$'}
+    State:
+      type: string
+      enum: [CREATED, AWAITING_PAYMENT, DETECTED, CONFIRMED, SETTLED, EXPIRED, ON_HOLD, FAILED]
+    Reasons:
+      type: array
+      maxItems: 20
+      items: {type: string, maxLength: 64}
+      description: Stable nonpersonal lifecycle reason codes
+    Payer:
+      type: object
+      additionalProperties: false
+      required: [document_type, document_number, full_name, email]
+      properties:
+        document_type: {type: string, minLength: 1, maxLength: 32}
+        document_number: {type: string, minLength: 1, maxLength: 64}
+        full_name: {type: string, minLength: 1, maxLength: 200}
+        email: {type: string, format: email, minLength: 3, maxLength: 254}
+        declared_wallet: {$ref: '#/components/schemas/Address'}
+    CreatePayIn:
+      type: object
+      additionalProperties: false
+      required: [merchant_id, client_order_id, expected_amount, asset_code, network_code, country_code, webhook_url, payer]
+      properties:
+        merchant_id: {type: string, format: uuid, description: Must match configured synthetic merchant}
+        client_order_id: {type: string, minLength: 1, maxLength: 128}
+        expected_amount: {$ref: '#/components/schemas/Amount'}
+        asset_code: {$ref: '#/components/schemas/Asset'}
+        network_code: {$ref: '#/components/schemas/Network'}
+        country_code: {type: string, pattern: '^[A-Z]{2}$', description: Actual ISO3166-1 alpha-2 member required}
+        webhook_url:
+          type: string
+          format: uri
+          maxLength: 2048
+          pattern: '^https://'
+          description: Exact operator-allowlisted HTTPS public host/443; no credentials/fragment/IP/redirect; rebinding-safe egress
+        payer: {$ref: '#/components/schemas/Payer'}
+        description: {type: string, maxLength: 512}
+        expiration_minutes: {type: integer, minimum: 1, maximum: 1440, default: 30}
+        metadata:
+          type: object
+          maxProperties: 20
+          description: Keys length1..64, string values<=256; sorted for normalized idempotency hash
+          additionalProperties: {type: string, maxLength: 256}
+    PayIn:
+      type: object
+      additionalProperties: false
+      required: [pay_in_id, merchant_id, client_order_id, state, reasons, deposit_address, network_code, asset_code, expected_amount, decimals, required_confirmations, created_at, expires_at, payment_instructions]
+      properties:
+        pay_in_id: {type: string, format: uuid}
+        merchant_id: {type: string, format: uuid}
+        client_order_id: {type: string, maxLength: 128}
+        state: {$ref: '#/components/schemas/State'}
+        reasons: {$ref: '#/components/schemas/Reasons'}
+        deposit_address: {type: string, nullable: true, pattern: '^0x[0-9a-f]{40}$', description: Null only before allocation}
+        network_code: {$ref: '#/components/schemas/Network'}
+        asset_code: {$ref: '#/components/schemas/Asset'}
+        expected_amount: {$ref: '#/components/schemas/Amount'}
+        decimals: {type: integer, minimum: 0, maximum: 77}
+        required_confirmations: {type: integer, minimum: 1, maximum: 1000000}
+        created_at: {type: string, format: date-time}
+        expires_at: {type: string, format: date-time}
+        payment_instructions: {type: string, maxLength: 512, description: Simulation only; expired/held/failed states must not invite payment}
+    AllocatedPayIn:
+      allOf:
+        - $ref: '#/components/schemas/PayIn'
+        - type: object
+          properties:
+            deposit_address: {type: string, nullable: false, pattern: '^0x[0-9a-f]{40}$'}
+    CustodyEvent:
+      type: object
+      additionalProperties: false
+      required: [event_id, event_type, network_code, tx_hash, log_index, from_address, to_address, amount, block_number, confirmations, occurred_at, event_at]
+      anyOf:
+        - required: [asset_code]
+        - required: [token_contract]
+      properties:
+        event_id: {type: string, minLength: 1, maxLength: 128}
+        event_type: {type: string, enum: [TRANSFER_DETECTED, CONFIRMATIONS_UPDATED, TRANSFER_REORGED]}
+        network_code: {type: string, minLength: 1, maxLength: 32, pattern: '^[A-Z][A-Z0-9_]*$', description: Unknown networks durably quarantined}
+        tx_hash: {$ref: '#/components/schemas/Hash'}
+        log_index: {type: integer, minimum: 0, maximum: 2147483647}
+        from_address: {$ref: '#/components/schemas/Address'}
+        to_address: {$ref: '#/components/schemas/Address'}
+        asset_code: {type: string, minLength: 1, maxLength: 32, description: Must agree with token_contract when both supplied}
+        token_contract: {$ref: '#/components/schemas/Address'}
+        amount: {$ref: '#/components/schemas/Amount'}
+        block_number: {type: string, maxLength: 19, pattern: '^(0|[1-9][0-9]{0,18})$', description: Original inclusion block <=9223372036854775807; retained for reorg tombstone}
+        confirmations: {type: integer, minimum: 0, maximum: 2147483647}
+        occurred_at: {type: string, format: date-time, description: 'Immutable original transfer time, not after event_at'}
+        event_at: {type: string, format: date-time, description: Observation time; future skew at most60s}
+    Transfer:
+      type: object
+      additionalProperties: false
+      required: [transfer_id, network_code, tx_hash, log_index, asset_code, amount, decimals, from_address, to_address, block_number, confirmations, reorged, occurred_at, recorded_at]
+      properties:
+        transfer_id: {type: string, format: uuid}
+        network_code: {$ref: '#/components/schemas/Network'}
+        tx_hash: {$ref: '#/components/schemas/Hash'}
+        log_index: {type: integer, minimum: 0}
+        asset_code: {$ref: '#/components/schemas/Asset'}
+        amount: {$ref: '#/components/schemas/Amount'}
+        decimals: {type: integer, minimum: 0, maximum: 77}
+        from_address: {$ref: '#/components/schemas/Address'}
+        to_address: {$ref: '#/components/schemas/Address'}
+        block_number: {type: string, pattern: '^(0|[1-9][0-9]*)$'}
+        confirmations: {type: integer, minimum: 0}
+        reorged: {type: boolean}
+        occurred_at: {type: string, format: date-time}
+        recorded_at: {type: string, format: date-time}
+    History:
+      type: object
+      additionalProperties: false
+      required: [sequence, previous_state, state, reasons, changed_at, financial_effect]
+      properties:
+        sequence: {type: integer, format: int64, minimum: 1}
+        previous_state: {type: string, nullable: true, enum: [null, CREATED, AWAITING_PAYMENT, DETECTED, CONFIRMED, SETTLED, EXPIRED, ON_HOLD, FAILED]}
+        state: {$ref: '#/components/schemas/State'}
+        reasons: {$ref: '#/components/schemas/Reasons'}
+        changed_at: {type: string, format: date-time}
+        financial_effect: {type: string, enum: [NONE, SETTLEMENT, REVERSAL]}
+    TransferPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items: {type: array, maxItems: 100, items: {$ref: '#/components/schemas/Transfer'}}
+        next_cursor: {type: string, nullable: true, maxLength: 512}
+    HistoryPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items: {type: array, maxItems: 100, items: {$ref: '#/components/schemas/History'}}
+        next_cursor: {type: string, nullable: true, maxLength: 512}
+    Detail:
+      type: object
+      additionalProperties: false
+      required: [order, transfers, state_history]
+      properties:
+        order: {$ref: '#/components/schemas/PayIn'}
+        transfers: {$ref: '#/components/schemas/TransferPage'}
+        state_history: {$ref: '#/components/schemas/HistoryPage'}
+    Balance:
+      type: object
+      additionalProperties: false
+      required: [merchant_id, asset_code, balance, decimals]
+      properties:
+        merchant_id: {type: string, format: uuid}
+        asset_code: {$ref: '#/components/schemas/Asset'}
+        balance: {type: string, pattern: '^(0|[1-9][0-9]*)$', description: 'Exact aggregate, not capped to a single-transfer uint256'}
+        decimals: {type: integer, minimum: 0, maximum: 77, description: Maximum configured denomination precision for this asset}
+    Receipt:
+      type: object
+      additionalProperties: false
+      required: [receipt_id, event_id, accepted_at]
+      properties:
+        receipt_id: {type: string, format: uuid}
+        event_id: {type: string, maxLength: 128}
+        accepted_at: {type: string, format: date-time}
+    Notification:
+      type: object
+      additionalProperties: false
+      required: [notification_id, pay_in_id, sequence, state, reasons, occurred_at, asset_code, expected_amount, decimals, financial_effect]
+      properties:
+        notification_id: {type: string, format: uuid}
+        pay_in_id: {type: string, format: uuid}
+        sequence: {type: integer, format: int64, minimum: 1}
+        state: {$ref: '#/components/schemas/State'}
+        reasons: {$ref: '#/components/schemas/Reasons'}
+        occurred_at: {type: string, format: date-time, description: 'Transition time, not original transfer occurrence'}
+        asset_code: {$ref: '#/components/schemas/Asset'}
+        expected_amount: {$ref: '#/components/schemas/Amount'}
+        decimals: {type: integer, minimum: 0, maximum: 77}
+        financial_effect: {type: string, enum: [NONE, SETTLEMENT, REVERSAL]}
+    Success:
+      type: object
+      required: [response_code, response_message, payload]
+      properties:
+        response_code: {type: string, enum: ['000']}
+        response_message: {type: string, enum: [Successful operation]}
+        payload: {type: object}
+    CreatedEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Success'
+        - {type: object, properties: {payload: {$ref: '#/components/schemas/AllocatedPayIn'}}}
+    DetailEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Success'
+        - {type: object, properties: {payload: {$ref: '#/components/schemas/Detail'}}}
+    TransfersEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Success'
+        - {type: object, properties: {payload: {$ref: '#/components/schemas/TransferPage'}}}
+    HistoryEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Success'
+        - {type: object, properties: {payload: {$ref: '#/components/schemas/HistoryPage'}}}
+    BalanceEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Success'
+        - {type: object, properties: {payload: {$ref: '#/components/schemas/Balance'}}}
+    ReceiptEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Success'
+        - {type: object, properties: {payload: {$ref: '#/components/schemas/Receipt'}}}
+    Error:
+      type: object
+      additionalProperties: false
+      required: [response_code, response_message, payload]
+      properties:
+        response_code: {type: string, enum: ['100', '101', '102', '103', '104', '105', '106', '107', '108', '109', '110', '111', '112', '113', '114']}
+        response_message: {type: string, maxLength: 256}
+        payload:
+          type: object
+          additionalProperties: false
+          required: [error, correlation_id, fields]
+          properties:
+            error:
+              type: string
+              enum: [INVALID_REQUEST, UNSUPPORTED_ASSET_NETWORK, MERCHANT_NOT_FOUND, IDEMPOTENCY_CONFLICT, CLIENT_ORDER_CONFLICT, CREATION_IN_PROGRESS, PAY_IN_NOT_FOUND, INVALID_SIGNATURE, PROVIDER_EVENT_CONFLICT, CUSTODY_TEMPORARILY_UNAVAILABLE, CUSTODY_PERMANENT_FAILURE, STORAGE_UNAVAILABLE, RESOURCE_NOT_FOUND, REQUEST_TOO_LARGE, INTERNAL_ERROR]
+            correlation_id: {type: string, maxLength: 64}
+            pay_in_id: {type: string, format: uuid, description: Existing partial creation reference where available}
+            fields: {type: array, maxItems: 30, items: {type: string, maxLength: 128}, description: 'Safe field paths only, not rejected values'}
+  responses:
+    Invalid:
+      description: Invalid field/cursor/format, code100
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {response_code: '100', response_message: Invalid request, payload: {error: INVALID_REQUEST, correlation_id: synthetic-001, fields: [expected_amount]}}
+    Missing:
+      description: Merchant/order/asset not found, codes102/106/112
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {response_code: '106', response_message: Pay-in not found, payload: {error: PAY_IN_NOT_FOUND, correlation_id: synthetic-001, fields: []}}
+    Conflict:
+      description: Key/client-order/busy/provider-ID conflict, codes103/104/105/108
+      headers:
+        Retry-After: {description: Delta seconds only for in-progress creation, schema: {type: integer, minimum: 1}}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {response_code: '103', response_message: Idempotency key conflict, payload: {error: IDEMPOTENCY_CONFLICT, correlation_id: synthetic-001, fields: []}}
+    TooLarge:
+      description: Request body exceeds32768 bytes, code113
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {response_code: '113', response_message: Request too large, payload: {error: REQUEST_TOO_LARGE, correlation_id: synthetic-001, fields: []}}
+    Unsupported:
+      description: Unknown/disabled asset-network pair, code101
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {response_code: '101', response_message: Unsupported asset and network, payload: {error: UNSUPPORTED_ASSET_NETWORK, correlation_id: synthetic-001, fields: [asset_code, network_code]}}
+    Internal:
+      description: Internal error without sensitive detail, code114
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {response_code: '114', response_message: Internal error, payload: {error: INTERNAL_ERROR, correlation_id: synthetic-001, fields: []}}
+    CustodyFailure:
+      description: Permanent allocation failure and FAILED order, replayable code110
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {response_code: '110', response_message: Custody allocation failed, payload: {error: CUSTODY_PERMANENT_FAILURE, correlation_id: synthetic-001, pay_in_id: 22222222-2222-4222-8222-222222222222, fields: []}}
+    Unavailable:
+      description: Transient allocation failure after creation commit (109) or durable storage unavailable (111)
+      headers:
+        Retry-After: {description: Delta seconds; creation retries must keep original key, schema: {type: integer, minimum: 1}}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          examples:
+            custody:
+              value: {response_code: '109', response_message: Custody temporarily unavailable, payload: {error: CUSTODY_TEMPORARILY_UNAVAILABLE, correlation_id: synthetic-001, pay_in_id: 22222222-2222-4222-8222-222222222222, fields: []}}
+            storage:
+              value: {response_code: '111', response_message: Storage unavailable, payload: {error: STORAGE_UNAVAILABLE, correlation_id: synthetic-001, fields: []}}
+  examples:
+    Creation:
+      value:
+        merchant_id: 11111111-1111-4111-8111-111111111111
+        client_order_id: synthetic-order-001
+        expected_amount: '100000000'
+        asset_code: USDC
+        network_code: ETHEREUM
+        country_code: CO
+        webhook_url: https://merchant.example.com/tumipay/events
+        payer:
+          document_type: SYNTHETIC
+          document_number: TEST-0001
+          full_name: Synthetic Payer
+          email: payer@example.com
+          declared_wallet: '0x1111111111111111111111111111111111111111'
+        description: Synthetic100 USDC assessment order
+        expiration_minutes: 30
+        metadata: {reference: synthetic-checkout-001}
+    Created:
+      value:
+        response_code: '000'
+        response_message: Successful operation
+        payload:
+          pay_in_id: 22222222-2222-4222-8222-222222222222
+          merchant_id: 11111111-1111-4111-8111-111111111111
+          client_order_id: synthetic-order-001
+          state: AWAITING_PAYMENT
+          reasons: []
+          deposit_address: '0x2222222222222222222222222222222222222222'
+          network_code: ETHEREUM
+          asset_code: USDC
+          expected_amount: '100000000'
+          decimals: 6
+          required_confirmations: 12
+          created_at: '2026-12-18T12:00:00Z'
+          expires_at: '2026-12-18T12:30:00Z'
+          payment_instructions: Simulation only. Never send real funds.
+    Detail:
+      value:
+        response_code: '000'
+        response_message: Successful operation
+        payload:
+          order:
+            pay_in_id: 22222222-2222-4222-8222-222222222222
+            merchant_id: 11111111-1111-4111-8111-111111111111
+            client_order_id: synthetic-order-001
+            state: AWAITING_PAYMENT
+            reasons: []
+            deposit_address: '0x2222222222222222222222222222222222222222'
+            network_code: ETHEREUM
+            asset_code: USDC
+            expected_amount: '100000000'
+            decimals: 6
+            required_confirmations: 12
+            created_at: '2026-12-18T12:00:00Z'
+            expires_at: '2026-12-18T12:30:00Z'
+            payment_instructions: Simulation only. Never send real funds.
+          transfers: {items: [], next_cursor: null}
+          state_history:
+            items:
+              - {sequence: 1, previous_state: null, state: CREATED, reasons: [], changed_at: '2026-12-18T12:00:00Z', financial_effect: NONE}
+              - {sequence: 2, previous_state: CREATED, state: AWAITING_PAYMENT, reasons: [], changed_at: '2026-12-18T12:00:01Z', financial_effect: NONE}
+            next_cursor: null
+    Transfers:
+      value:
+        response_code: '000'
+        response_message: Successful operation
+        payload:
+          items:
+            - transfer_id: 44444444-4444-4444-8444-444444444444
+              network_code: ETHEREUM
+              tx_hash: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+              log_index: 0
+              asset_code: USDC
+              amount: '100000000'
+              decimals: 6
+              from_address: '0x1111111111111111111111111111111111111111'
+              to_address: '0x2222222222222222222222222222222222222222'
+              block_number: '100'
+              confirmations: 2
+              reorged: false
+              occurred_at: '2026-12-18T12:01:00Z'
+              recorded_at: '2026-12-18T12:02:01Z'
+          next_cursor: null
+    History:
+      value:
+        response_code: '000'
+        response_message: Successful operation
+        payload:
+          items:
+            - {sequence: 1, previous_state: null, state: CREATED, reasons: [], changed_at: '2026-12-18T12:00:00Z', financial_effect: NONE}
+          next_cursor: null
+    Detected:
+      value:
+        event_id: synthetic-event-001
+        event_type: TRANSFER_DETECTED
+        network_code: ETHEREUM
+        tx_hash: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+        log_index: 0
+        from_address: '0x1111111111111111111111111111111111111111'
+        to_address: '0x2222222222222222222222222222222222222222'
+        asset_code: USDC
+        token_contract: '0x0000000000000000000000000000000000000001'
+        amount: '100000000'
+        block_number: '100'
+        confirmations: 2
+        occurred_at: '2026-12-18T12:01:00Z'
+        event_at: '2026-12-18T12:02:00Z'
+    Confirmed:
+      value:
+        event_id: synthetic-event-002
+        event_type: CONFIRMATIONS_UPDATED
+        network_code: ETHEREUM
+        tx_hash: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+        log_index: 0
+        from_address: '0x1111111111111111111111111111111111111111'
+        to_address: '0x2222222222222222222222222222222222222222'
+        asset_code: USDC
+        token_contract: '0x0000000000000000000000000000000000000001'
+        amount: '100000000'
+        block_number: '100'
+        confirmations: 12
+        occurred_at: '2026-12-18T12:01:00Z'
+        event_at: '2026-12-18T12:10:00Z'
+    Reorged:
+      value:
+        event_id: synthetic-event-003
+        event_type: TRANSFER_REORGED
+        network_code: ETHEREUM
+        tx_hash: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+        log_index: 0
+        from_address: '0x1111111111111111111111111111111111111111'
+        to_address: '0x2222222222222222222222222222222222222222'
+        asset_code: USDC
+        token_contract: '0x0000000000000000000000000000000000000001'
+        amount: '100000000'
+        block_number: '100'
+        confirmations: 0
+        occurred_at: '2026-12-18T12:01:00Z'
+        event_at: '2026-12-18T12:12:00Z'
+    Notification:
+      value:
+        notification_id: 55555555-5555-4555-8555-555555555555
+        pay_in_id: 22222222-2222-4222-8222-222222222222
+        sequence: 5
+        state: SETTLED
+        reasons: []
+        occurred_at: '2026-12-18T12:10:01Z'
+        asset_code: USDC
+        expected_amount: '100000000'
+        decimals: 6
+        financial_effect: SETTLEMENT
