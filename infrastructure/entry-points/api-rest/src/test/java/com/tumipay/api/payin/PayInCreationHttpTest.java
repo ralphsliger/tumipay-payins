@@ -38,6 +38,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
@@ -197,6 +198,22 @@ class PayInCreationHttpTest {
     mvc.perform(request(BODY.replace("\"100000000\"", "\"" + amount + "\"")))
         .andExpect(status().isBadRequest())
         .andExpect(content().string(containsString("\"fields\":[\"expected_amount\"]")));
+    verifyNoInteractions(store, replies);
+  }
+
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        "\"expected_amount\":\"100000000\"|\"expected_amount\":100000000|expected_amount",
+        "\"email\":\"payer@example.com\"|\"email\":null|payer.email",
+        "\"asset_code\":\"USDC\"|\"asset_code\":true|asset_code"
+      })
+  void namesTheFieldWithAWrongTypeOrExplicitNull(String original, String replacement, String field)
+      throws Exception {
+    mvc.perform(request(BODY.replace(original, replacement)))
+        .andExpect(status().isBadRequest())
+        .andExpect(content().string(containsString("\"fields\":[\"" + field + "\"]")));
     verifyNoInteractions(store, replies);
   }
 
