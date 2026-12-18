@@ -560,7 +560,7 @@ components:
           schema: {$ref: '#/components/schemas/Error'}
           example: {response_code: '103', response_message: Idempotency key conflict, payload: {error: IDEMPOTENCY_CONFLICT, correlation_id: synthetic-001, fields: []}}
     TooLarge:
-      description: Request body exceeds32768 bytes or JSON nesting depth 8, code113
+      description: Request body exceeds32768 bytes, code113
       content:
         application/json:
           schema: {$ref: '#/components/schemas/Error'}

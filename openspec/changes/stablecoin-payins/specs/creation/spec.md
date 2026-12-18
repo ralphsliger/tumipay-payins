@@ -35,8 +35,8 @@ Creation SHALL accept only a single application/json document of at most 32768 b
 - **WHEN** a string value or metadata key contains U+0000 or an unpaired UTF-16 surrogate
 - **THEN** return 400 code100 naming only the documented field that contains it, such as metadata for a key, without echoing its value or creating any record.
 #### Scenario: Wrong representation or oversized body
-- **WHEN** the body is not declared as application/json, or exceeds 32768 bytes or 8 nesting levels
-- **THEN** return 415 code100 or 413 code113 respectively, without creating any record or calling custody.
+- **WHEN** the body is not declared as application/json, exceeds 32768 bytes, or nests structures where the schema expects a value
+- **THEN** return 415 code100, 413 code113 or 400 code100 respectively, without creating any record or calling custody; the 8-level parser bound is defense in depth behind schema binding.
 ### Requirement: Recoverable custody allocation
 CustodyProvider SHALL be a pure output contract accepting stable pay_in_id request identity and deployment and returning a unique permanent destination or typed transient/permanent failure. The simulated adapter SHALL return the same destination across retries/restarts, never use real keys and perform no external financial operation. No database transaction SHALL span allocation.
 #### Scenario: Timeout after durable creation
