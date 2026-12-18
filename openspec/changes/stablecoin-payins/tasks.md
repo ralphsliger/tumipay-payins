@@ -15,9 +15,10 @@
 - [x] 3.3 Implement balanced journal/reversal invariants and deterministic fixtures/unit scenarios; update requirement/test traceability (P03).220 model tests plus14 foundation tests pass in forced uncached aggregate gate; STOP for owner review before Phase4.
 - [x] 3.4 Complete owner-requested Phase3 engineering review/refactoring: explicit types, cohesive invariant checks, justified naming/abstractions, exact precision rationale, max10 complexity and16 negative quality-rule probes;251 tests including5 fresh PostgreSQL pass in the uncached full gate. Commits e48b234,71cfdf5,2769867. Phase3 owner approval remains withheld; STOP before Phase4.
 ## 4. Creation and queries — dependent on 3
-- [ ] 4.1 Implement normalized persistent creation/idempotency/history/address work and unique constraints.
-- [ ] 4.2 Implement deterministic custody simulator and recoverable leased allocation, no DB transaction across provider calls.
-- [ ] 4.3 Implement contract-faithful REST creation/errors/queries and T01–T05/partial crash/pagination tests; synchronize assessment documentation (P04).
+- [x] 4.1 Implement normalized persistent creation/idempotency/history/address work and unique constraints. Commits 8fb3600, 8e9e62b.
+- [x] 4.2 Implement deterministic custody simulator and recoverable leased allocation, no DB transaction across provider calls. Commit 1d9c4ee; exhaustion and redrive in 8e9e62b.
+- [x] 4.3 Implement contract-faithful REST creation/errors/queries and T01–T05/partial crash/pagination tests; synchronize assessment documentation (P04). Commits c40b1bf, 93adcd1, 0c7b3ca, af3b31d, ee54a5d, 4efe1a7.
+- [x] 4.4 Version OpenSpec in Git, synchronize Phase 4 specification and contract, record specification provenance and enforce strict OpenSpec validation as a phase and CI gate. STOP for owner review before Phase 5.
 ## 5. Custody events — dependent on 4
 - [ ] 5.1 Implement bounded raw-byte HMAC validation and authenticated durable inbox/replay/conflict recording.
 - [ ] 5.2 Implement safe leased inbox claims, transfer dedup/fact folding/out-of-order updates and terminal reorg tombstones.

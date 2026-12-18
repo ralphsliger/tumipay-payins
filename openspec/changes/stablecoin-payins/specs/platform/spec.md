@@ -1,4 +1,12 @@
 ## ADDED Requirements
+### Requirement: Specification-first synchronization gate
+OpenSpec in openspec/ and the wire contract in api/openapi.yaml SHALL be versioned in Git. A behavioral or contract change SHALL be committed to the specification before, or in the same commit as, its implementation, never after it. Each phase SHALL close only when strict OpenSpec validation and contract lint pass, its tasks reflect actual status and any behavior found implemented before specification is recorded as such rather than backdated.
+#### Scenario: Behavior without specification
+- **WHEN** a commit introduces observable behavior absent from the specification or contract
+- **THEN** review rejects the phase closure until the specification is synchronized and the gap is recorded under specification provenance.
+#### Scenario: Continuous validation
+- **WHEN** continuous integration or the local phase gate runs
+- **THEN** strict validation of the stablecoin-payins change runs with pinned tooling and its failure fails the gate.
 ### Requirement: Readable explicit Java and permanent engineering gates
 Handwritten production, unit and integration Java SHALL use explicit local types and appropriate collection interfaces, never var in locals, loops, resources or lambda parameters. Unnecessary comments/JavaDocs and decorative test comments SHALL be avoided; architectural rationale SHALL remain local.
 #### Scenario: Forbidden construct is introduced

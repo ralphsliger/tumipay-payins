@@ -68,6 +68,12 @@ paths:
         '404': {$ref: '#/components/responses/Missing'}
         '409': {$ref: '#/components/responses/Conflict'}
         '413': {$ref: '#/components/responses/TooLarge'}
+        '415':
+          description: Body not declared as application/json, code100
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {response_code: '100', response_message: Unsupported representation, payload: {error: INVALID_REQUEST, correlation_id: synthetic-001, fields: []}}
         '422': {$ref: '#/components/responses/Unsupported'}
         '500': {$ref: '#/components/responses/Internal'}
         '502': {$ref: '#/components/responses/CustodyFailure'}
@@ -554,7 +560,7 @@ components:
           schema: {$ref: '#/components/schemas/Error'}
           example: {response_code: '103', response_message: Idempotency key conflict, payload: {error: IDEMPOTENCY_CONFLICT, correlation_id: synthetic-001, fields: []}}
     TooLarge:
-      description: Request body exceeds32768 bytes, code113
+      description: Request body exceeds32768 bytes or JSON nesting depth 8, code113
       content:
         application/json:
           schema: {$ref: '#/components/schemas/Error'}

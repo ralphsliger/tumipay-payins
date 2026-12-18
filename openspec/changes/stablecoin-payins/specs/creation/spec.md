@@ -29,6 +29,14 @@ The application SHALL persist normalization version and resolved defaults with t
 #### Scenario: Unambiguous normalization
 - **WHEN** requests are hashed under normalization version 1
 - **THEN** reject unknown/duplicate JSON keys and explicit nulls; preserve string values without implicit trimming except lowercase EVM hex, sort metadata keys, and treat omitted description/metadata as empty string/object using originally resolved expiration.
+### Requirement: Bounded storable creation representation
+Creation SHALL accept only a single application/json document of at most 32768 bytes and nesting depth 8, bound fields by name without numeric or textual coercion, and require every string value and metadata key to be valid Unicode text storable by PostgreSQL. Validation SHALL complete before any reservation, order, key or custody effect.
+#### Scenario: Unstorable text
+- **WHEN** a string value or metadata key contains U+0000 or an unpaired UTF-16 surrogate
+- **THEN** return 400 code100 naming only the documented field that contains it, such as metadata for a key, without echoing its value or creating any record.
+#### Scenario: Wrong representation or oversized body
+- **WHEN** the body is not declared as application/json, or exceeds 32768 bytes or 8 nesting levels
+- **THEN** return 415 code100 or 413 code113 respectively, without creating any record or calling custody.
 ### Requirement: Recoverable custody allocation
 CustodyProvider SHALL be a pure output contract accepting stable pay_in_id request identity and deployment and returning a unique permanent destination or typed transient/permanent failure. The simulated adapter SHALL return the same destination across retries/restarts, never use real keys and perform no external financial operation. No database transaction SHALL span allocation.
 #### Scenario: Timeout after durable creation
