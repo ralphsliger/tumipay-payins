@@ -3,10 +3,12 @@ package com.tumipay.api.shared;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.exc.StreamConstraintsException;
 import com.fasterxml.jackson.databind.JsonMappingException;
+import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException;
 import com.tumipay.api.custodyevent.CustodyEventTooLarge;
 import com.tumipay.api.custodyevent.InvalidCustodySignature;
 import com.tumipay.api.custodyevent.ProviderEventConflict;
+import com.tumipay.api.custodyevent.UnsupportedContentEncoding;
 import com.tumipay.model.exception.ApplicationProblem;
 import com.tumipay.model.exception.DomainRuleViolation;
 import jakarta.servlet.http.HttpServletRequest;
@@ -19,9 +21,11 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.validation.FieldError;
 import org.springframework.web.HttpMediaTypeNotAcceptableException;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.servlet.NoHandlerFoundException;
@@ -36,6 +40,8 @@ public final class ApiExceptionHandler {
       new ErrorSpec(404, "112", "Resource not found", "RESOURCE_NOT_FOUND");
   private static final ErrorSpec REQUEST_TOO_LARGE =
       new ErrorSpec(413, "113", "Request too large", "REQUEST_TOO_LARGE");
+  private static final PropertyNamingStrategies.SnakeCaseStrategy SNAKE_CASE =
+      new PropertyNamingStrategies.SnakeCaseStrategy();
   private static final Set<String> SAFE_FIELDS =
       Set.of(
           "body",
@@ -124,6 +130,20 @@ public final class ApiExceptionHandler {
     return response(INVALID_REQUEST, request, List.of(rejectedField(exception)));
   }
 
+  @ExceptionHandler(MethodArgumentNotValidException.class)
+  public ResponseEntity<?> invalidArgument(
+      MethodArgumentNotValidException exception, HttpServletRequest request) {
+    List<String> fields =
+        exception.getFieldErrors().stream()
+            .map(FieldError::getField)
+            .sorted()
+            .limit(1)
+            .map(SNAKE_CASE::translate)
+            .filter(SAFE_FIELDS::contains)
+            .toList();
+    return response(INVALID_REQUEST, request, fields);
+  }
+
   @ExceptionHandler(CustodyEventTooLarge.class)
   public ResponseEntity<?> tooLarge(HttpServletRequest request) {
     return response(REQUEST_TOO_LARGE, request, List.of());
@@ -143,7 +163,7 @@ public final class ApiExceptionHandler {
         List.of());
   }
 
-  @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+  @ExceptionHandler({HttpMediaTypeNotSupportedException.class, UnsupportedContentEncoding.class})
   public ResponseEntity<?> unsupportedMediaType(HttpServletRequest request) {
     return response(
         new ErrorSpec(415, "100", "Unsupported representation", "INVALID_REQUEST"),

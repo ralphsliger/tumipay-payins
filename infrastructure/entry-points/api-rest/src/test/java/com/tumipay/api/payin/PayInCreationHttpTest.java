@@ -17,6 +17,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.tumipay.api.fixture.StrictJson;
 import com.tumipay.api.shared.ApiExceptionHandler;
 import com.tumipay.api.shared.CapturedLogs;
 import com.tumipay.model.asset.gateways.AssetRegistry;
@@ -46,8 +47,6 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
-import org.springframework.http.converter.ByteArrayHttpMessageConverter;
-import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -79,9 +78,7 @@ class PayInCreationHttpTest {
                 new PayInController(
                     creation, new QueryPayInUseCase(mock(PayInReadStore.class)), replies))
             .setControllerAdvice(new ApiExceptionHandler())
-            .setMessageConverters(
-                new ByteArrayHttpMessageConverter(),
-                new MappingJackson2HttpMessageConverter(PayInHttpFixture.strictJson()))
+            .setMessageConverters(StrictJson.converters())
             .build();
   }
 

@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.tumipay.api.fixture.StrictJson;
 import com.tumipay.api.shared.ApiExceptionHandler;
 import com.tumipay.model.asset.gateways.AssetRegistry;
 import com.tumipay.model.exception.ApplicationProblem;
@@ -45,6 +46,7 @@ class MerchantBalanceHttpTest {
                 new MerchantBalanceController(
                     new QueryMerchantBalanceUseCase(merchants, assets, journal)))
             .setControllerAdvice(new ApiExceptionHandler())
+            .setMessageConverters(StrictJson.converters())
             .build();
   }
 

@@ -9,8 +9,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.tumipay.api.config.StrictJsonConfiguration;
+import com.tumipay.api.fixture.StrictJson;
 import com.tumipay.api.shared.ApiExceptionHandler;
 import com.tumipay.api.shared.CapturedLogs;
 import com.tumipay.model.asset.AssetDeployment;
@@ -41,12 +40,10 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.http.MediaType;
-import org.springframework.http.converter.ByteArrayHttpMessageConverter;
-import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
-import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.validation.beanvalidation.SpringValidatorAdapter;
 
 class CustodyEventHttpTest {
 
@@ -84,21 +81,17 @@ class CustodyEventHttpTest {
   @BeforeEach
   void setup() {
     validation = Validation.buildDefaultValidatorFactory();
-    Jackson2ObjectMapperBuilder builder = Jackson2ObjectMapperBuilder.json();
-    StrictJsonConfiguration.configure(builder);
-    ObjectMapper json = builder.build();
     CustodyEventController controller =
         new CustodyEventController(
             new IngestCustodyEventUseCase(
-                repository, assets, Clock.fixed(NOW, ZoneOffset.UTC), "SIMULATED_CUSTODY"),
-            new CustodySignatureVerifier(SECRET),
-            json,
-            validation.getValidator());
+                repository, assets, Clock.fixed(NOW, ZoneOffset.UTC), "SIMULATED_CUSTODY"));
     mvc =
         MockMvcBuilders.standaloneSetup(controller)
-            .setControllerAdvice(new ApiExceptionHandler())
-            .setMessageConverters(
-                new ByteArrayHttpMessageConverter(), new MappingJackson2HttpMessageConverter(json))
+            .setValidator(new SpringValidatorAdapter(validation.getValidator()))
+            .setControllerAdvice(
+                new CustodySignatureAdvice(new CustodySignatureVerifier(SECRET)),
+                new ApiExceptionHandler())
+            .setMessageConverters(StrictJson.converters())
             .build();
   }
 
@@ -251,6 +244,28 @@ class CustodyEventHttpTest {
     mvc.perform(signed(body))
         .andExpect(status().isBadRequest())
         .andExpect(content().string(containsString("\"response_code\":\"100\"")));
+    verifyNoInteractions(repository);
+  }
+
+  @Test
+  void emptyBodyIsAuthenticatedBeforeItIsRejectedAsInvalid() throws Exception {
+    mvc.perform(request("")).andExpect(status().isUnauthorized());
+    mvc.perform(signed(""))
+        .andExpect(status().isBadRequest())
+        .andExpect(content().string(containsString("\"response_code\":\"100\"")));
+    verifyNoInteractions(repository);
+  }
+
+  @Test
+  void namesOnlyTheFirstInvalidFieldInNaturalOrder() throws Exception {
+    String body =
+        EVENT
+            .replace("\"event_type\":\"TRANSFER_DETECTED\"", "\"event_type\":\"SETTLED\"")
+            .replace("\"confirmations\":3", "\"confirmations\":-1");
+
+    mvc.perform(signed(body))
+        .andExpect(status().isBadRequest())
+        .andExpect(content().string(containsString("\"fields\":[\"confirmations\"]")));
     verifyNoInteractions(repository);
   }
 

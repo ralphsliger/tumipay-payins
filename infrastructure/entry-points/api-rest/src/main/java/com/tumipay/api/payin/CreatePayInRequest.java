@@ -1,12 +1,9 @@
 package com.tumipay.api.payin;
 
 import com.fasterxml.jackson.annotation.JsonAutoDetect;
-import com.fasterxml.jackson.databind.PropertyNamingStrategies;
-import com.fasterxml.jackson.databind.annotation.JsonNaming;
 import java.util.Map;
 
 @JsonAutoDetect(fieldVisibility = JsonAutoDetect.Visibility.ANY)
-@JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
 final class CreatePayInRequest {
 
   private String merchantId;
@@ -66,7 +63,6 @@ final class CreatePayInRequest {
   }
 
   @JsonAutoDetect(fieldVisibility = JsonAutoDetect.Visibility.ANY)
-  @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
   static final class Payer {
 
     private String documentType;

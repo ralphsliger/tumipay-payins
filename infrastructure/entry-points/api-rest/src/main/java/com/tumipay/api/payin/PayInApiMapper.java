@@ -1,7 +1,5 @@
 package com.tumipay.api.payin;
 
-import com.fasterxml.jackson.databind.PropertyNamingStrategies;
-import com.fasterxml.jackson.databind.annotation.JsonNaming;
 import com.tumipay.api.shared.ApiErrors;
 import com.tumipay.api.shared.Envelope;
 import com.tumipay.model.asset.AssetDeployment;
@@ -134,7 +132,6 @@ public final class PayInApiMapper {
         item.recordedAt().toString());
   }
 
-  @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
   public record Order(
       UUID payInId,
       UUID merchantId,
@@ -151,13 +148,10 @@ public final class PayInApiMapper {
       String expiresAt,
       String paymentInstructions) {}
 
-  @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
   public record Page<T>(List<T> items, String nextCursor) {}
 
-  @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
   public record Detail(Order order, Page<Transfer> transfers, Page<History> stateHistory) {}
 
-  @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
   public record History(
       long sequence,
       String previousState,
@@ -166,7 +160,6 @@ public final class PayInApiMapper {
       String changedAt,
       String financialEffect) {}
 
-  @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
   public record Transfer(
       UUID transferId,
       String networkCode,
@@ -183,7 +176,6 @@ public final class PayInApiMapper {
       String occurredAt,
       String recordedAt) {}
 
-  @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
   public record Notification(
       UUID notificationId,
       UUID payInId,

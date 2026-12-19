@@ -14,6 +14,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.tumipay.api.fixture.StrictJson;
 import com.tumipay.api.shared.ApiExceptionHandler;
 import com.tumipay.api.shared.CorrelationIdFilter;
 import com.tumipay.model.exception.ApplicationProblem;
@@ -49,6 +50,7 @@ class PayInQueryHttpTest {
                     new QueryPayInUseCase(store),
                     mock(CreationReplies.class)))
             .setControllerAdvice(new ApiExceptionHandler())
+            .setMessageConverters(StrictJson.converters())
             .addFilters(new CorrelationIdFilter())
             .build();
   }

@@ -9,6 +9,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.fasterxml.jackson.core.exc.StreamConstraintsException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.tumipay.api.fixture.StrictJson;
 import com.tumipay.model.creation.CreationDetails;
 import com.tumipay.model.exception.ApplicationProblem;
 import com.tumipay.model.payin.PayInChange;
@@ -26,7 +27,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 class PayInUtilitiesTest {
 
-  private static final ObjectMapper STRICT_JSON = PayInHttpFixture.strictJson();
+  private static final ObjectMapper STRICT_JSON = StrictJson.mapper();
 
   @Test
   void replyDefensivelyCopiesInputAndOutput() {
@@ -39,8 +40,25 @@ class PayInUtilitiesTest {
   }
 
   @Test
+  void storedRepresentationsKeepTheirExactWireBytes() throws Exception {
+    PayInChange change = PayInHttpFixture.allocated();
+    assertThat(STRICT_JSON.writeValueAsString(PayInApiMapper.creation(change.payIn().snapshot())))
+        .isEqualTo(
+            "{\"response_code\":\"000\",\"response_message\":\"Successful operation\",\"payload\":{\"pay_in_id\":\"22222222-2222-4222-8222-222222222222\",\"merchant_id\":\"11111111-1111-4111-8111-111111111111\",\"client_order_id\":\"synthetic-order\",\"state\":\"AWAITING_PAYMENT\",\"reasons\":[],\"deposit_address\":\"0x2222222222222222222222222222222222222222\",\"network_code\":\"ETHEREUM\",\"asset_code\":\"USDC\",\"expected_amount\":\"100000000\",\"decimals\":6,\"required_confirmations\":12,\"created_at\":\"2026-12-18T12:00:00Z\",\"expires_at\":\"2026-12-18T12:30:00Z\",\"payment_instructions\":\"Simulation only. Use synthetic test assets only. Never send real funds.\"}}");
+    assertThat(STRICT_JSON.writeValueAsString(PayInApiMapper.permanentFailure(ID)))
+        .isEqualTo(
+            "{\"response_code\":\"110\",\"response_message\":\"Custody allocation failed\",\"payload\":{\"error\":\"CUSTODY_PERMANENT_FAILURE\",\"correlation_id\":\"22222222-2222-4222-8222-222222222222\",\"pay_in_id\":\"22222222-2222-4222-8222-222222222222\",\"fields\":[]}}");
+    assertThat(
+            STRICT_JSON.writeValueAsString(
+                PayInApiMapper.notification(
+                    TRANSFER, change.payIn().snapshot(), change.transitions().getFirst())))
+        .isEqualTo(
+            "{\"notification_id\":\"44444444-4444-4444-8444-444444444444\",\"pay_in_id\":\"22222222-2222-4222-8222-222222222222\",\"sequence\":2,\"state\":\"AWAITING_PAYMENT\",\"reasons\":[],\"occurred_at\":\"2026-12-18T12:00:01Z\",\"asset_code\":\"USDC\",\"expected_amount\":\"100000000\",\"decimals\":6,\"financial_effect\":\"NONE\"}");
+  }
+
+  @Test
   void mapsDeterministicPermanentFailureAndPiiFreeNotification() throws Exception {
-    ObjectMapper mapper = new ObjectMapper();
+    ObjectMapper mapper = STRICT_JSON;
     byte[] first = mapper.writeValueAsBytes(PayInApiMapper.permanentFailure(ID));
     assertThat(mapper.writeValueAsBytes(PayInApiMapper.permanentFailure(ID))).isEqualTo(first);
     JsonNode failure = mapper.readTree(first);

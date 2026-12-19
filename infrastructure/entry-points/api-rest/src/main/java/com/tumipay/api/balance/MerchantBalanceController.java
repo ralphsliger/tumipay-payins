@@ -1,7 +1,5 @@
 package com.tumipay.api.balance;
 
-import com.fasterxml.jackson.databind.PropertyNamingStrategies;
-import com.fasterxml.jackson.databind.annotation.JsonNaming;
 import com.tumipay.api.shared.Envelope;
 import com.tumipay.api.shared.RequestValues;
 import com.tumipay.model.exception.ApplicationProblem;
@@ -42,6 +40,5 @@ public final class MerchantBalanceController {
             balance.decimals()));
   }
 
-  @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
   public record Balance(UUID merchantId, String assetCode, String balance, int decimals) {}
 }
