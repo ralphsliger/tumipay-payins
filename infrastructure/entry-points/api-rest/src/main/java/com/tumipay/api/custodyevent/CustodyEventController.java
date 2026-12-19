@@ -13,6 +13,8 @@ import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Validator;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Comparator;
+import java.util.Optional;
 import java.util.Set;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -87,9 +89,12 @@ public final class CustodyEventController {
 
   private void requireValid(CustodyEventRequest event) {
     Set<ConstraintViolation<CustodyEventRequest>> violations = validator.validate(event);
-    if (!violations.isEmpty()) {
-      String field = violations.iterator().next().getPropertyPath().toString();
-      throw CreationProblem.invalid(SNAKE_CASE.translate(field));
+    Optional<String> firstInvalidField =
+        violations.stream()
+            .map(violation -> violation.getPropertyPath().toString())
+            .min(Comparator.naturalOrder());
+    if (firstInvalidField.isPresent()) {
+      throw CreationProblem.invalid(SNAKE_CASE.translate(firstInvalidField.get()));
     }
   }
 

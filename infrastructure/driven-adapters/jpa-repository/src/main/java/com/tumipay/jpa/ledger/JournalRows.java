@@ -18,7 +18,9 @@ import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -135,12 +137,13 @@ public final class JournalRows {
             .setParameter("entry", entryId)
             .getResultList();
     List<LedgerPosting> postings = new ArrayList<>();
+    Map<UUID, AssetDeployment> deployments = new HashMap<>();
     for (Object[] row : rows) {
       LedgerAccount account =
           new LedgerAccount(
               (UUID) row[0],
               AccountType.valueOf((String) row[1]),
-              deployment((UUID) row[2]),
+              deployments.computeIfAbsent((UUID) row[2], this::deployment),
               Optional.ofNullable((UUID) row[3]));
       postings.add(
           new LedgerPosting(
