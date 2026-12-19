@@ -1,6 +1,6 @@
 package com.tumipay.config;
 
-import com.tumipay.api.custodyevent.CustodySignatureVerifier;
+import com.tumipay.api.security.CustodySignatureVerifier;
 import com.tumipay.persistence.adapter.JpaAssetRegistry;
 import com.tumipay.persistence.adapter.JpaCustodyEventRepository;
 import com.tumipay.persistence.adapter.JpaCustodyEventWork;

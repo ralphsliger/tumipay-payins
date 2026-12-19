@@ -22,4 +22,8 @@ public record CreationOutcome(UUID payInId, Status status, long retryAfterSecond
     }
     return new CreationOutcome(creation.payInId(), status, 0);
   }
+
+  public boolean isCompleted() {
+    return status == Status.ALLOCATED || status == Status.PERMANENT_FAILURE;
+  }
 }

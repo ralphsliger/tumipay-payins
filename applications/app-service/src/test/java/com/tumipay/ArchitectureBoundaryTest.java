@@ -29,7 +29,7 @@ class ArchitectureBoundaryTest {
         .extracting(type -> type.getName())
         .contains(
             "com.tumipay.MainApplication",
-            "com.tumipay.api.contract.OpenApiController",
+            "com.tumipay.api.controller.OpenApiController",
             "com.tumipay.persistence.adapter.JpaAssetRegistry");
   }
 
@@ -93,6 +93,23 @@ class ArchitectureBoundaryTest {
             "com.tumipay.persistence.mapper..",
             "com.tumipay.persistence.projection..",
             "com.tumipay.persistence.exception..")
+        .check(productionClasses);
+  }
+
+  @Test
+  void shouldKeepRestResponsibilitiesInTheirPackages() {
+    classes()
+        .that()
+        .areAnnotatedWith("org.springframework.web.bind.annotation.RestController")
+        .should()
+        .resideInAPackage("com.tumipay.api.controller")
+        .check(productionClasses);
+    noClasses()
+        .that()
+        .resideInAnyPackage("com.tumipay.api.request..", "com.tumipay.api.response..")
+        .should()
+        .dependOnClassesThat()
+        .resideInAnyPackage("com.tumipay.api.controller..", "com.tumipay.api.mapper..")
         .check(productionClasses);
   }
 

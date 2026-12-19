@@ -2,7 +2,7 @@ package com.tumipay.config;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.tumipay.api.payin.PayInApiMapper;
+import com.tumipay.api.mapper.PayInResponseMapper;
 import com.tumipay.model.payin.PayInSnapshot;
 import com.tumipay.model.payin.PayInTransition;
 import com.tumipay.persistence.payload.CreationPayloads;
@@ -20,17 +20,18 @@ final class JsonCreationPayloads implements CreationPayloads {
 
   @Override
   public StoredCreationReply allocated(PayInSnapshot payIn) {
-    return new StoredCreationReply(CREATED, bytes(PayInApiMapper.creation(payIn)));
+    return new StoredCreationReply(CREATED, bytes(PayInResponseMapper.creation(payIn)));
   }
 
   @Override
   public StoredCreationReply permanentFailure(UUID payInId) {
-    return new StoredCreationReply(BAD_GATEWAY, bytes(PayInApiMapper.permanentFailure(payInId)));
+    return new StoredCreationReply(
+        BAD_GATEWAY, bytes(PayInResponseMapper.permanentFailure(payInId)));
   }
 
   @Override
   public byte[] notification(UUID notificationId, PayInSnapshot payIn, PayInTransition transition) {
-    return bytes(PayInApiMapper.notification(notificationId, payIn, transition));
+    return bytes(PayInResponseMapper.notification(notificationId, payIn, transition));
   }
 
   private byte[] bytes(Object representation) {

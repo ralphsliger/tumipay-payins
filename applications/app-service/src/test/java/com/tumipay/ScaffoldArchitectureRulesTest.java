@@ -35,8 +35,8 @@ class ScaffoldArchitectureRulesTest {
     assertThat(beans)
         .extracting(JavaClass::getName)
         .contains(
-            "com.tumipay.api.config.SecurityHeadersFilter",
-            "com.tumipay.api.contract.OpenApiController",
+            "com.tumipay.api.filter.SecurityHeadersFilter",
+            "com.tumipay.api.controller.OpenApiController",
             "com.tumipay.config.ApplicationConfiguration");
     classes().should().haveOnlyFinalFields().check(beans);
 

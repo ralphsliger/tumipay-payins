@@ -1,7 +1,8 @@
 package com.tumipay.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.tumipay.api.payin.CreationReplies;
+import com.tumipay.api.response.CreationReplies;
+import com.tumipay.api.response.CreationReply;
 import com.tumipay.custody.DeterministicCustodyProvider;
 import com.tumipay.notification.ExactHttpsWebhookDestinations;
 import com.tumipay.persistence.adapter.JpaAssetRegistry;
@@ -112,7 +113,7 @@ public class PayInConfiguration {
         properties.recoveryBatchSize());
   }
 
-  private static CreationReplies.Reply reply(StoredCreationReply stored) {
-    return new CreationReplies.Reply(stored.status(), stored.body());
+  private static CreationReply reply(StoredCreationReply stored) {
+    return new CreationReply(stored.status(), stored.body());
   }
 }
