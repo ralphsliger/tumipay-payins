@@ -3,6 +3,7 @@ package com.tumipay.model.ledger;
 import com.tumipay.model.asset.AssetDeployment;
 import com.tumipay.model.money.MinorUnits;
 import com.tumipay.model.time.TimestampPrecision;
+import com.tumipay.model.transfer.TransferFacts;
 import com.tumipay.model.transfer.TransferIdentity;
 import java.time.Instant;
 import java.util.List;
@@ -56,6 +57,19 @@ public final class JournalEntry {
         amount,
         postings,
         Optional.empty(),
+        recordedAt);
+  }
+
+  public static JournalEntry settle(
+      UUID id, UUID payInId, TransferFacts facts, SettlementAccounts accounts, Instant recordedAt) {
+    return settlement(
+        id,
+        payInId,
+        facts.identity(),
+        facts.amount(),
+        List.of(
+            new LedgerPosting(accounts.custody(), PostingSide.DEBIT, facts.amount()),
+            new LedgerPosting(accounts.liability(), PostingSide.CREDIT, facts.amount())),
         recordedAt);
   }
 

@@ -307,6 +307,20 @@ public final class PayIn {
         Optional.of(reversal));
   }
 
+  public boolean awaitsSettlementOf(TransferIdentity identity) {
+    return state() == PayInState.CONFIRMED
+        && snapshot.settlement().isEmpty()
+        && snapshot.candidate().equals(Optional.of(identity));
+  }
+
+  public boolean isCreditedBy(TransferIdentity identity) {
+    return snapshot
+        .settlement()
+        .filter(reference -> reference.transfer().equals(identity))
+        .filter(reference -> reference.reversalEntryId().isEmpty())
+        .isPresent();
+  }
+
   public UUID id() {
     return snapshot.id();
   }

@@ -1,5 +1,6 @@
 package com.tumipay.jpa.custodyevent;
 
+import com.tumipay.jpa.ledger.JournalRows;
 import com.tumipay.jpa.payin.NotificationPayloads;
 import com.tumipay.jpa.payin.PayInChangeWriter;
 import com.tumipay.jpa.payin.PayInLocks;
@@ -48,6 +49,7 @@ public final class JpaCustodyEventWork implements CustodyEventWork {
   private final ObservationRows observations;
   private final PayInLocks payIns;
   private final PayInChangeWriter changes;
+  private final JournalRows journals;
 
   public JpaCustodyEventWork(
       EntityManager entityManager,
@@ -68,7 +70,8 @@ public final class JpaCustodyEventWork implements CustodyEventWork {
     this.guards = new CustodyGuards(entityManager);
     this.observations = new ObservationRows(entityManager);
     this.payIns = new PayInLocks(entityManager, assets);
-    this.changes = new PayInChangeWriter(entityManager, payloads);
+    this.changes = new PayInChangeWriter(entityManager, payloads, assets);
+    this.journals = new JournalRows(entityManager, assets);
   }
 
   @Override
@@ -181,7 +184,12 @@ public final class JpaCustodyEventWork implements CustodyEventWork {
                 observation.deployment().flatMap(assets::findDeployment),
                 guard,
                 before,
-                projection));
+                projection,
+                owner.map(entity -> journals.accounts(entity.merchantId(), entity.deploymentId())),
+                owner.flatMap(payIns::settlement),
+                owner.isPresent()
+                    && observations.otherUnresolved(
+                        lease.receiptId(), network, observation.routingAddress().orElseThrow())));
     apply(lease, observation, owner, before, outcome);
   }
 

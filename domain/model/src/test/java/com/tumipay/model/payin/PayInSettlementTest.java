@@ -31,6 +31,34 @@ class PayInSettlementTest {
   private static final UUID FOREIGN_ID = UUID.fromString("77777777-7777-4777-8777-777777777777");
 
   @Test
+  void onlyAConfirmedUnsettledCandidateAwaitsSettlement() {
+    OnChainTransfer transfer = OnChainTransferFixture.transfer(12);
+
+    assertThat(PayInFixture.awaiting().awaitsSettlementOf(transfer.facts().identity())).isFalse();
+    assertThat(PayInFixture.confirmed().awaitsSettlementOf(transfer.facts().identity())).isTrue();
+    assertThat(PayInFixture.settled().awaitsSettlementOf(transfer.facts().identity())).isFalse();
+  }
+
+  @Test
+  void settledOrderIsCreditedOnlyByItsUnreversedTransfer() {
+    OnChainTransfer transfer = OnChainTransferFixture.transfer(12);
+    PayIn settled = PayInFixture.settled();
+    PayIn reversed =
+        settled
+            .recordReversal(
+                PayInFixture.reorganized(transfer),
+                JournalEntryFixture.settlement(),
+                JournalEntryFixture.settlement()
+                    .reverse(JournalEntryFixture.REVERSAL_ID, PayInFixture.PROCESSED_AT),
+                PayInFixture.PROCESSED_AT)
+            .payIn();
+
+    assertThat(settled.isCreditedBy(transfer.facts().identity())).isTrue();
+    assertThat(PayInFixture.confirmed().isCreditedBy(transfer.facts().identity())).isFalse();
+    assertThat(reversed.isCreditedBy(transfer.facts().identity())).isFalse();
+  }
+
+  @Test
   void confirmedAndSettledComposeAsDistinctContiguousEffects() {
     OnChainTransfer transfer = OnChainTransferFixture.transfer(12);
     PayInChange confirmed =

@@ -87,6 +87,23 @@ final class ObservationRows {
     return new TransferGuard(identity, facts, (Boolean) row[7], (Boolean) row[8]);
   }
 
+  boolean otherUnresolved(UUID receiptId, String networkCode, String routingAddress) {
+    return !entityManager
+        .createNativeQuery(
+            """
+            SELECT 1 FROM custody_event
+            WHERE network_code = :network AND routing_address = :routing AND id <> :receipt
+              AND (status IN ('PENDING', 'EXHAUSTED')
+                   OR (status = 'QUARANTINED' AND disposition = 'UNKNOWN_ADDRESS'))
+            LIMIT 1
+            """)
+        .setParameter("network", networkCode)
+        .setParameter("routing", routingAddress)
+        .setParameter("receipt", receiptId)
+        .getResultList()
+        .isEmpty();
+  }
+
   void requireLease(EventLease lease) {
     List<?> current =
         entityManager

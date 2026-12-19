@@ -1,9 +1,12 @@
 package com.tumipay.jpa.payin;
 
+import com.tumipay.jpa.ledger.JournalRows;
 import com.tumipay.jpa.payin.entity.PayInEntity;
+import com.tumipay.model.asset.gateways.AssetRegistry;
 import com.tumipay.model.payin.PayInChange;
 import com.tumipay.model.payin.PayInSnapshot;
 import com.tumipay.model.payin.PayInTransition;
+import com.tumipay.model.payin.SettlementReference;
 import com.tumipay.model.transfer.TransferIdentity;
 import jakarta.persistence.EntityManager;
 import java.util.UUID;
@@ -12,14 +15,21 @@ public final class PayInChangeWriter {
 
   private final EntityManager entityManager;
   private final NotificationPayloads payloads;
+  private final JournalRows journals;
 
-  public PayInChangeWriter(EntityManager entityManager, NotificationPayloads payloads) {
+  public PayInChangeWriter(
+      EntityManager entityManager, NotificationPayloads payloads, AssetRegistry assets) {
     this.entityManager = entityManager;
     this.payloads = payloads;
+    this.journals = new JournalRows(entityManager, assets);
   }
 
   public void apply(PayInEntity entity, PayInChange change) {
     PayInSnapshot snapshot = change.payIn().snapshot();
+    change.journal().ifPresent(journals::insert);
+    entity.changeSettlement(
+        snapshot.settlement().map(SettlementReference::entryId),
+        snapshot.settlement().flatMap(SettlementReference::reversalEntryId));
     entity.changeState(
         snapshot.state().name(),
         snapshot.sequence(),

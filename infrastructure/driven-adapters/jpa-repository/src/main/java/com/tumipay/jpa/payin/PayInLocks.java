@@ -1,8 +1,10 @@
 package com.tumipay.jpa.payin;
 
+import com.tumipay.jpa.ledger.JournalRows;
 import com.tumipay.jpa.payin.entity.PayInEntity;
 import com.tumipay.model.asset.gateways.AssetRegistry;
 import com.tumipay.model.creation.CreationProblem;
+import com.tumipay.model.ledger.JournalEntry;
 import com.tumipay.model.payin.DepositAddress;
 import com.tumipay.model.payin.PayIn;
 import com.tumipay.model.transfer.ChainAddress;
@@ -16,10 +18,12 @@ public final class PayInLocks {
 
   private final EntityManager entityManager;
   private final AssetRegistry assets;
+  private final JournalRows journals;
 
   public PayInLocks(EntityManager entityManager, AssetRegistry assets) {
     this.entityManager = entityManager;
     this.assets = assets;
+    this.journals = new JournalRows(entityManager, assets);
   }
 
   public PayInEntity lock(UUID payInId) {
@@ -37,7 +41,13 @@ public final class PayInLocks {
         PayInEntityMapper.snapshot(
             entity,
             assets.findDeployment(entity.deploymentId()).orElseThrow(),
-            depositAddress(entity.id())));
+            depositAddress(entity.id())),
+        settlement(entity),
+        entity.reversalEntryId().flatMap(journals::find));
+  }
+
+  public Optional<JournalEntry> settlement(PayInEntity entity) {
+    return entity.settlementEntryId().flatMap(journals::find);
   }
 
   public Optional<DepositAddress> depositAddress(UUID payInId) {

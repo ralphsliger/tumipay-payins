@@ -67,7 +67,9 @@ class CustodyEventIntegrationTest {
     ingestion =
         new IngestCustodyEventUseCase(
             database.custodyEvents(), database.assets, database.clock, "SIMULATED_CUSTODY");
-    processing = new ProcessCustodyEventsUseCase(database.eventWork(8), database.clock, 20, 8);
+    processing =
+        new ProcessCustodyEventsUseCase(
+            database.eventWork(8), database.clock, 20, 8, UUID::randomUUID);
   }
 
   @Test
@@ -85,7 +87,7 @@ class CustodyEventIntegrationTest {
   }
 
   @Test
-  void detectionThenThresholdConfirmationAdvancesOrderWithHistoryAndNotifications()
+  void detectionThenThresholdConfirmationSettlesWithHistoryNotificationsAndJournal()
       throws SQLException {
     database.createAllocatedOrder(ORDER);
 
@@ -97,7 +99,7 @@ class CustodyEventIntegrationTest {
     PayInDetails confirmed = database.queries.detail(ORDER);
 
     assertThat(detected.order().state()).isEqualTo(PayInState.DETECTED);
-    assertThat(confirmed.order().state()).isEqualTo(PayInState.CONFIRMED);
+    assertThat(confirmed.order().state()).isEqualTo(PayInState.SETTLED);
     assertThat(confirmed.transfers().items())
         .singleElement()
         .satisfies(transfer -> assertThat(transfer.transfer().confirmations()).isEqualTo(12));
@@ -107,10 +109,13 @@ class CustodyEventIntegrationTest {
             PayInState.CREATED,
             PayInState.AWAITING_PAYMENT,
             PayInState.DETECTED,
-            PayInState.CONFIRMED);
+            PayInState.CONFIRMED,
+            PayInState.SETTLED);
     assertThat(
             database.count("SELECT count(*) FROM outbox_notification WHERE pay_in_id = ?", ORDER))
-        .isEqualTo(4);
+        .isEqualTo(5);
+    assertThat(database.count("SELECT count(*) FROM journal_entry WHERE pay_in_id = ?", ORDER))
+        .isEqualTo(1);
     assertThat(statuses()).containsExactly("PROCESSED:APPLIED", "PROCESSED:APPLIED");
   }
 
@@ -158,6 +163,48 @@ class CustodyEventIntegrationTest {
     } finally {
       executor.shutdownNow();
     }
+  }
+
+  @Test
+  void conflictStoresNormalizedClaimedFactsAndKeepsTheOwnerUncredited() throws SQLException {
+    UUID claimedOrder = new UUID(0, 2);
+    database.createAllocatedOrder(ORDER);
+    database.createAllocatedOrder(claimedOrder);
+    CustodyEvent detection = event("detected", CustodyEventType.TRANSFER_DETECTED, 3, FIRST_SEEN);
+    ingest(detection);
+    processDue();
+    CustodyEvent claimed =
+        new CustodyEvent(
+            detection.eventId(),
+            CustodyEventType.CONFIRMATIONS_UPDATED,
+            detection.identity(),
+            detection.source(),
+            ChainAddress.evm("ETHEREUM", PostgreSqlCreationFixture.addressOf(claimedOrder)),
+            Optional.of("USDC"),
+            Optional.empty(),
+            MinorUnits.parse("250000000"),
+            101,
+            12,
+            OCCURRED_AT.plusSeconds(5),
+            LATER);
+
+    ingestion.ingest(claimed, "claimed bytes".getBytes(StandardCharsets.UTF_8));
+    ingest(event("confirmed", CustodyEventType.CONFIRMATIONS_UPDATED, 12, LATER));
+    processDue();
+
+    assertThat(
+            database.text(
+                """
+                SELECT claimed_event_type || '|' || claimed_destination || '|' || claimed_amount
+                    || '|' || claimed_block_number || '|' || (claimed_deployment_id IS NOT NULL)
+                FROM custody_event_conflict
+                """))
+        .isEqualTo(
+            "CONFIRMATIONS_UPDATED|"
+                + PostgreSqlCreationFixture.addressOf(claimedOrder)
+                + "|250000000|101|true");
+    assertThat(database.queries.detail(ORDER).order().state()).isEqualTo(PayInState.ON_HOLD);
+    assertThat(database.count("SELECT count(*) FROM journal_entry")).isZero();
   }
 
   @Test
@@ -226,7 +273,7 @@ class CustodyEventIntegrationTest {
     processDue();
 
     PayInDetails details = database.queries.detail(ORDER);
-    assertThat(details.order().state()).isEqualTo(PayInState.CONFIRMED);
+    assertThat(details.order().state()).isEqualTo(PayInState.SETTLED);
     assertThat(details.transfers().items().getFirst().transfer().confirmations()).isEqualTo(12);
     assertThat(details.order().holdReasons()).isEmpty();
   }
@@ -358,7 +405,8 @@ class CustodyEventIntegrationTest {
         .execute(database.details("order-" + ORDER, OptionalInt.empty()), "key-" + ORDER);
     ingest(event("early", CustodyEventType.CONFIRMATIONS_UPDATED, 12, FIRST_SEEN));
     ProcessCustodyEventsUseCase twoAttempts =
-        new ProcessCustodyEventsUseCase(database.eventWork(2), database.clock, 20, 2);
+        new ProcessCustodyEventsUseCase(
+            database.eventWork(2), database.clock, 20, 2, UUID::randomUUID);
 
     twoAttempts.processDue();
     String retrying = statuses().getFirst();
@@ -372,7 +420,7 @@ class CustodyEventIntegrationTest {
     assertThat(retrying).isEqualTo("PENDING:AWAITING_ADDRESS");
     assertThat(quarantined).isEqualTo("QUARANTINED:UNKNOWN_ADDRESS");
     assertThat(statuses()).containsExactly("PROCESSED:APPLIED");
-    assertThat(database.queries.detail(ORDER).order().state()).isEqualTo(PayInState.CONFIRMED);
+    assertThat(database.queries.detail(ORDER).order().state()).isEqualTo(PayInState.SETTLED);
   }
 
   @Test
@@ -437,7 +485,7 @@ class CustodyEventIntegrationTest {
 
     assertThat(current.attempts()).isEqualTo(2);
     assertThat(afterStale).isEqualTo(PayInState.AWAITING_PAYMENT);
-    assertThat(database.queries.detail(ORDER).order().state()).isEqualTo(PayInState.CONFIRMED);
+    assertThat(database.queries.detail(ORDER).order().state()).isEqualTo(PayInState.SETTLED);
   }
 
   @Test

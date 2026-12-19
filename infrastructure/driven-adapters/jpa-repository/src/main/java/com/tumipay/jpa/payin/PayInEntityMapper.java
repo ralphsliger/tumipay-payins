@@ -7,12 +7,14 @@ import com.tumipay.model.asset.ConfirmationPolicy;
 import com.tumipay.model.asset.SupportedAsset;
 import com.tumipay.model.creation.NewPayIn;
 import com.tumipay.model.creation.PayerDetails;
+import com.tumipay.model.ledger.LedgerInvariantViolation;
 import com.tumipay.model.money.MinorUnits;
 import com.tumipay.model.payin.DepositAddress;
 import com.tumipay.model.payin.HoldReason;
 import com.tumipay.model.payin.PayInSnapshot;
 import com.tumipay.model.payin.PayInState;
 import com.tumipay.model.payin.PayInTerms;
+import com.tumipay.model.payin.SettlementReference;
 import com.tumipay.model.transfer.TransferIdentity;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -62,33 +64,34 @@ public final class PayInEntityMapper {
 
   public static PayInSnapshot snapshot(
       PayInEntity entity, AssetDeployment registered, Optional<DepositAddress> address) {
-    AssetDeployment original =
-        new AssetDeployment(
-            registered.id(),
-            registered.assetCode(),
-            registered.networkCode(),
-            registered.tokenIdentifier(),
-            registered.deploymentVersion(),
-            entity.decimals(),
-            new MinorUnits(entity.maximumAmount()));
+    if (registered.decimals() != entity.decimals()
+        || !registered.maximumAmount().value().equals(entity.maximumAmount())) {
+      throw new LedgerInvariantViolation("Order deployment differs from its agreed denomination");
+    }
     PayInTerms terms =
         new PayInTerms(
             entity.merchantId(),
             entity.clientOrderId(),
             new SupportedAsset(
-                original,
-                new ConfirmationPolicy(original.networkCode(), entity.requiredConfirmations())),
+                registered,
+                new ConfirmationPolicy(registered.networkCode(), entity.requiredConfirmations())),
             new MinorUnits(entity.expectedAmount()),
             entity.createdAt(),
             entity.expiresAt());
+    Optional<TransferIdentity> candidate = candidate(entity);
     return new PayInSnapshot(
         entity.id(),
         terms,
         PayInState.valueOf(entity.state()),
         holdReasons(entity.holdReasons()),
         address,
-        candidate(entity),
-        Optional.empty(),
+        candidate,
+        entity
+            .settlementEntryId()
+            .map(
+                entry ->
+                    new SettlementReference(
+                        entry, candidate.orElseThrow(), entity.reversalEntryId())),
         entity.historySequence(),
         entity.changedAt());
   }

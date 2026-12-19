@@ -89,19 +89,7 @@ public final class JpaCustodyEventRepository implements CustodyEventRepository {
               guards.markConflicting(original.identity());
               guards.lockAddress(new ChainAddress(original.identity().networkCode(), routing));
             });
-    entityManager
-        .createNativeQuery(
-            """
-            INSERT INTO custody_event_conflict(id, original_event_id, body, body_sha256, received_at)
-            VALUES (:id, :original, :body, :hash, :at)
-            ON CONFLICT (original_event_id, body_sha256) DO NOTHING
-            """)
-        .setParameter("id", UUID.randomUUID())
-        .setParameter("original", original.receiptId())
-        .setParameter("body", received.body())
-        .setParameter("hash", bodyHash)
-        .setParameter("at", received.receivedAt())
-        .executeUpdate();
+    insertConflict(original, received, bodyHash);
     entityManager
         .createNativeQuery(
             """
@@ -113,6 +101,33 @@ public final class JpaCustodyEventRepository implements CustodyEventRepository {
         .setParameter("id", original.receiptId())
         .executeUpdate();
     return original.receipt(CustodyReceipt.Outcome.CONFLICT);
+  }
+
+  private void insertConflict(
+      StoredReceipt original, ReceivedCustodyEvent received, byte[] bodyHash) {
+    CustodyEvent claimed = received.event();
+    entityManager
+        .createNativeQuery(
+            """
+            INSERT INTO custody_event_conflict(id, original_event_id, body, body_sha256,
+                received_at, claimed_event_type, claimed_destination, claimed_amount,
+                claimed_deployment_id, claimed_block_number, claimed_occurred_at)
+            VALUES (:id, :original, :body, :hash, :at, :type, :destination, :amount,
+                :deployment, :block, :occurred)
+            ON CONFLICT (original_event_id, body_sha256) DO NOTHING
+            """)
+        .setParameter("id", UUID.randomUUID())
+        .setParameter("original", original.receiptId())
+        .setParameter("body", received.body())
+        .setParameter("hash", bodyHash)
+        .setParameter("at", received.receivedAt())
+        .setParameter("type", claimed.type().name())
+        .setParameter("destination", claimed.destination().value())
+        .setParameter("amount", claimed.amount().value())
+        .setParameter("deployment", received.deployment().map(AssetDeployment::id).orElse(null))
+        .setParameter("block", claimed.blockNumber())
+        .setParameter("occurred", claimed.occurredAt())
+        .executeUpdate();
   }
 
   private Optional<StoredReceipt> find(String providerCode, String eventId) {

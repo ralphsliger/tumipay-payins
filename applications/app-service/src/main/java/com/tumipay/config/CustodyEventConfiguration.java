@@ -9,6 +9,7 @@ import com.tumipay.usecase.ingestcustodyevent.IngestCustodyEventUseCase;
 import com.tumipay.usecase.processcustodyevents.ProcessCustodyEventsUseCase;
 import jakarta.persistence.EntityManager;
 import java.time.Clock;
+import java.util.UUID;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -54,7 +55,8 @@ public class CustodyEventConfiguration {
             properties.lease()),
         clock,
         properties.batchSize(),
-        properties.attempts());
+        properties.attempts(),
+        UUID::randomUUID);
   }
 
   @Bean

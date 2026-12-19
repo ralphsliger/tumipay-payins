@@ -18,18 +18,28 @@ import com.tumipay.model.custodyevent.FoldOutcome;
 import com.tumipay.model.custodyevent.TransferGuard;
 import com.tumipay.model.custodyevent.gateways.CustodyEventWork;
 import com.tumipay.model.exception.DomainRuleViolation;
+import com.tumipay.model.ledger.EntryKind;
+import com.tumipay.model.ledger.JournalEntry;
+import com.tumipay.model.ledger.LedgerInvariantViolation;
+import com.tumipay.model.ledger.LedgerPosting;
+import com.tumipay.model.ledger.PostingSide;
+import com.tumipay.model.money.MinorUnits;
 import com.tumipay.model.payin.HoldReason;
 import com.tumipay.model.payin.PayIn;
 import com.tumipay.model.payin.PayInState;
+import com.tumipay.model.payin.PayInTransition;
 import com.tumipay.model.transfer.OnChainTransfer;
 import com.tumipay.model.transfer.TransferIdentity;
 import com.tumipay.usecase.fixture.CustodyEventFixture;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.function.Function;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -45,6 +55,8 @@ class ProcessCustodyEventsUseCaseTest {
 
   private static final Instant FIRST_SEEN = OCCURRED_AT.plusSeconds(30);
   private static final Instant LATER = OCCURRED_AT.plusSeconds(300);
+  private static final UUID SETTLEMENT_ID = UUID.fromString("66666666-6666-4666-8666-666666666661");
+  private static final UUID REVERSAL_ID = UUID.fromString("66666666-6666-4666-8666-666666666662");
 
   @Mock private CustodyEventWork work;
   @Captor private ArgumentCaptor<Function<EventFold, FoldOutcome>> decision;
@@ -53,8 +65,10 @@ class ProcessCustodyEventsUseCaseTest {
 
   @BeforeEach
   void createUseCase() {
+    Deque<UUID> entryIds = new ArrayDeque<>(List.of(SETTLEMENT_ID, REVERSAL_ID));
     useCase =
-        new ProcessCustodyEventsUseCase(work, Clock.fixed(PROCESSED_AT, ZoneOffset.UTC), 20, 8);
+        new ProcessCustodyEventsUseCase(
+            work, Clock.fixed(PROCESSED_AT, ZoneOffset.UTC), 20, 8, entryIds::removeFirst);
   }
 
   @Test
@@ -95,7 +109,10 @@ class ProcessCustodyEventsUseCaseTest {
             Optional.empty(),
             Optional.empty(),
             Optional.empty(),
-            Optional.empty());
+            Optional.empty(),
+            Optional.empty(),
+            Optional.empty(),
+            false);
 
     FoldOutcome outcome = useCase.decide(fold);
 
@@ -126,7 +143,10 @@ class ProcessCustodyEventsUseCaseTest {
             Optional.empty(),
             Optional.of(guard),
             Optional.of(CustodyEventFixture.awaiting()),
-            Optional.empty());
+            Optional.empty(),
+            Optional.empty(),
+            Optional.empty(),
+            false);
 
     FoldOutcome outcome = useCase.decide(fold);
 
@@ -148,21 +168,127 @@ class ProcessCustodyEventsUseCaseTest {
   }
 
   @Test
-  void confirmsTransferThatReachesTheNetworkThreshold() {
+  void settlesTransferThatReachesTheNetworkThresholdWithBalancedPostings() {
     CustodyEvent detection = detected(3, FIRST_SEEN);
-    CustodyEvent update = updated(12, LATER);
-    PayIn detected = detectedOwner(detection);
+
+    FoldOutcome outcome = confirm(detection, false);
+
+    assertThat(outcome.projection().orElseThrow().confirmations()).isEqualTo(12);
+    assertThat(stateOf(outcome)).isEqualTo(PayInState.SETTLED);
+    assertThat(outcome.change().orElseThrow().transitions())
+        .extracting(PayInTransition::state)
+        .containsExactly(PayInState.CONFIRMED, PayInState.SETTLED);
+    JournalEntry entry = outcome.change().orElseThrow().journal().orElseThrow();
+    assertThat(entry.id()).isEqualTo(SETTLEMENT_ID);
+    assertThat(entry.kind()).isEqualTo(EntryKind.SETTLEMENT);
+    assertThat(entry.amount()).isEqualTo(MinorUnits.parse("100000000"));
+    assertThat(entry.postings())
+        .containsExactly(
+            new LedgerPosting(
+                CustodyEventFixture.accounts().custody(),
+                PostingSide.DEBIT,
+                MinorUnits.parse("100000000")),
+            new LedgerPosting(
+                CustodyEventFixture.accounts().liability(),
+                PostingSide.CREDIT,
+                MinorUnits.parse("100000000")));
+  }
+
+  @Test
+  void unresolvedObservationsConfirmWithoutSettling() {
+    FoldOutcome outcome = confirm(detected(3, FIRST_SEEN), true);
+
+    assertThat(stateOf(outcome)).isEqualTo(PayInState.CONFIRMED);
+    assertThat(outcome.change().orElseThrow().journal()).isEmpty();
+  }
+
+  @Test
+  void confirmedOrderSettlesWhenTheLastUnresolvedObservationFolds() {
+    CustodyEvent detection = detected(3, FIRST_SEEN);
+    FoldOutcome deferred = confirm(detection, true);
 
     FoldOutcome outcome =
         useCase.decide(
             CustodyEventFixture.fold(
-                update,
+                detection,
                 CustodyEventFixture.guard(detection, false, false),
-                Optional.of(detected),
-                Optional.of(projectionOf(detection))));
+                Optional.of(deferred.change().orElseThrow().payIn()),
+                deferred.projection(),
+                Optional.empty(),
+                false));
 
-    assertThat(outcome.projection().orElseThrow().confirmations()).isEqualTo(12);
-    assertThat(stateOf(outcome)).isEqualTo(PayInState.CONFIRMED);
+    assertThat(stateOf(outcome)).isEqualTo(PayInState.SETTLED);
+    assertThat(outcome.change().orElseThrow().transitions())
+        .extracting(PayInTransition::state)
+        .containsExactly(PayInState.SETTLED);
+  }
+
+  @Test
+  void reorganizationOfTheCreditedTransferAppendsTheExactReversal() {
+    CustodyEvent detection = detected(3, FIRST_SEEN);
+    FoldOutcome settled = confirm(detection, false);
+    JournalEntry settlement = settled.change().orElseThrow().journal().orElseThrow();
+    CustodyEvent reorg = event(CustodyEventType.TRANSFER_REORGED, 12, LATER.plusSeconds(60));
+
+    FoldOutcome outcome =
+        useCase.decide(
+            CustodyEventFixture.fold(
+                reorg,
+                CustodyEventFixture.guard(detection, true, false),
+                Optional.of(settled.change().orElseThrow().payIn()),
+                settled.projection(),
+                Optional.of(settlement),
+                false));
+
+    JournalEntry reversal = outcome.change().orElseThrow().journal().orElseThrow();
+    assertThat(reversal.id()).isEqualTo(REVERSAL_ID);
+    assertThat(reversal.isExactReversalOf(settlement)).isTrue();
+    assertThat(stateOf(outcome)).isEqualTo(PayInState.ON_HOLD);
+    assertHeld(outcome, HoldReason.REORGANIZED);
+  }
+
+  @Test
+  void repeatedReorganizationAfterReversalPostsNothing() {
+    CustodyEvent detection = detected(3, FIRST_SEEN);
+    FoldOutcome settled = confirm(detection, false);
+    JournalEntry settlement = settled.change().orElseThrow().journal().orElseThrow();
+    CustodyEvent reorg = event(CustodyEventType.TRANSFER_REORGED, 12, LATER.plusSeconds(60));
+    FoldOutcome reversed =
+        useCase.decide(
+            CustodyEventFixture.fold(
+                reorg,
+                CustodyEventFixture.guard(detection, true, false),
+                Optional.of(settled.change().orElseThrow().payIn()),
+                settled.projection(),
+                Optional.of(settlement),
+                false));
+
+    FoldOutcome repeated =
+        useCase.decide(
+            CustodyEventFixture.fold(
+                reorg,
+                CustodyEventFixture.guard(detection, true, false),
+                Optional.of(reversed.change().orElseThrow().payIn()),
+                reversed.projection(),
+                Optional.of(settlement),
+                false));
+
+    assertThat(repeated.change().orElseThrow().transitions()).isEmpty();
+    assertThat(repeated.change().orElseThrow().journal()).isEmpty();
+  }
+
+  @Test
+  void reschedulesAnObservationThatViolatesLedgerInvariants() {
+    EventLease lease =
+        new EventLease(CustodyEventFixture.RECEIPT_ID, CustodyEventFixture.LEASE_TOKEN, 2);
+    when(work.claimDue(20)).thenReturn(List.of(lease));
+    doThrow(new LedgerInvariantViolation("rejected"))
+        .when(work)
+        .fold(eq(lease), decision.capture());
+
+    useCase.processDue();
+
+    verify(work).reschedule(lease, "LEDGER_INVARIANT_VIOLATION");
   }
 
   @Test
@@ -170,7 +296,14 @@ class ProcessCustodyEventsUseCaseTest {
     CustodyEvent confirmation = updated(12, LATER);
     PayIn confirmed =
         useCase
-            .decide(owned(confirmation, CustodyEventFixture.guard(confirmation, false, false)))
+            .decide(
+                CustodyEventFixture.fold(
+                    confirmation,
+                    CustodyEventFixture.guard(confirmation, false, false),
+                    Optional.of(CustodyEventFixture.awaiting()),
+                    Optional.empty(),
+                    Optional.empty(),
+                    true))
             .change()
             .orElseThrow()
             .payIn();
@@ -182,7 +315,9 @@ class ProcessCustodyEventsUseCaseTest {
                 olderDetection,
                 CustodyEventFixture.guard(confirmation, false, false),
                 Optional.of(confirmed),
-                Optional.of(projectionOf(confirmation))));
+                Optional.of(projectionOf(confirmation)),
+                Optional.empty(),
+                true));
 
     assertThat(outcome.projection().orElseThrow().confirmations()).isEqualTo(12);
     assertThat(outcome.change().orElseThrow().transitions()).isEmpty();
@@ -322,6 +457,17 @@ class ProcessCustodyEventsUseCaseTest {
         .payIn();
   }
 
+  private FoldOutcome confirm(CustodyEvent detection, boolean otherObservationsUnresolved) {
+    return useCase.decide(
+        CustodyEventFixture.fold(
+            updated(12, LATER),
+            CustodyEventFixture.guard(detection, false, false),
+            Optional.of(detectedOwner(detection)),
+            Optional.of(projectionOf(detection)),
+            Optional.empty(),
+            otherObservationsUnresolved));
+  }
+
   private static PayInState stateOf(FoldOutcome outcome) {
     return outcome.change().orElseThrow().payIn().state();
   }
@@ -343,7 +489,10 @@ class ProcessCustodyEventsUseCaseTest {
         Optional.of(CustodyEventFixture.usdc()),
         Optional.of(guard),
         Optional.empty(),
-        Optional.empty());
+        Optional.empty(),
+        Optional.empty(),
+        Optional.empty(),
+        false);
   }
 
   private static EventLease lease(int attempts) {

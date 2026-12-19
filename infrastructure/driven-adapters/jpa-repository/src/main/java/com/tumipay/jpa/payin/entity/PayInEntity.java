@@ -74,6 +74,12 @@ public class PayInEntity {
   @Column(name = "candidate_log_index")
   private Integer candidateLogIndex;
 
+  @Column(name = "settlement_entry_id")
+  private UUID settlementEntryId;
+
+  @Column(name = "reversal_entry_id")
+  private UUID reversalEntryId;
+
   protected PayInEntity() {}
 
   public PayInEntity(
@@ -127,6 +133,19 @@ public class PayInEntity {
     this.holdReasons = holdReasons;
     this.candidateTransactionHash = candidateTransactionHash.orElse(null);
     this.candidateLogIndex = candidateLogIndex.orElse(null);
+  }
+
+  public void changeSettlement(Optional<UUID> settlementEntryId, Optional<UUID> reversalEntryId) {
+    this.settlementEntryId = settlementEntryId.orElse(null);
+    this.reversalEntryId = reversalEntryId.orElse(null);
+  }
+
+  public Optional<UUID> settlementEntryId() {
+    return Optional.ofNullable(settlementEntryId);
+  }
+
+  public Optional<UUID> reversalEntryId() {
+    return Optional.ofNullable(reversalEntryId);
   }
 
   public String holdReasons() {

@@ -58,7 +58,7 @@ public final class JpaCreationStore implements CreationStore {
     this.transaction = new TransactionTemplate(transactions);
     this.transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     this.transaction.setTimeout(5);
-    this.changes = new PayInChangeWriter(entityManager, payloads);
+    this.changes = new PayInChangeWriter(entityManager, payloads, assets);
     this.payIns = new PayInLocks(entityManager, assets);
     this.work =
         new AddressAllocationWork(entityManager, assets, clock, maximumAttempts, leaseDuration);

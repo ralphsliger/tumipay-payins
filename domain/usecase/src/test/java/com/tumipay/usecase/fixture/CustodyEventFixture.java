@@ -6,6 +6,9 @@ import com.tumipay.model.custodyevent.CustodyEventType;
 import com.tumipay.model.custodyevent.EventFold;
 import com.tumipay.model.custodyevent.EventLease;
 import com.tumipay.model.custodyevent.TransferGuard;
+import com.tumipay.model.ledger.JournalEntry;
+import com.tumipay.model.ledger.LedgerAccount;
+import com.tumipay.model.ledger.SettlementAccounts;
 import com.tumipay.model.money.MinorUnits;
 import com.tumipay.model.payin.DepositAddress;
 import com.tumipay.model.payin.PayIn;
@@ -87,18 +90,40 @@ public final class CustodyEventFixture {
         .payIn();
   }
 
+  public static SettlementAccounts accounts() {
+    return new SettlementAccounts(
+        LedgerAccount.custody(UUID.fromString("55555555-5555-4555-8555-555555555551"), usdc()),
+        LedgerAccount.liability(
+            UUID.fromString("55555555-5555-4555-8555-555555555552"),
+            CreationFixture.MERCHANT_ID,
+            usdc()));
+  }
+
   public static EventFold fold(
       CustodyEvent event,
       TransferGuard guard,
       Optional<PayIn> owner,
       Optional<OnChainTransfer> projection) {
+    return fold(event, guard, owner, projection, Optional.empty(), false);
+  }
+
+  public static EventFold fold(
+      CustodyEvent event,
+      TransferGuard guard,
+      Optional<PayIn> owner,
+      Optional<OnChainTransfer> projection,
+      Optional<JournalEntry> settlement,
+      boolean otherObservationsUnresolved) {
     return new EventFold(
         new EventLease(RECEIPT_ID, LEASE_TOKEN, 1),
         event,
         Optional.of(usdc()),
         Optional.of(guard),
         owner,
-        projection);
+        projection,
+        owner.map(payIn -> accounts()),
+        settlement,
+        otherObservationsUnresolved);
   }
 
   public static OnChainTransfer projection(TransferFacts facts, int confirmations, Instant at) {
