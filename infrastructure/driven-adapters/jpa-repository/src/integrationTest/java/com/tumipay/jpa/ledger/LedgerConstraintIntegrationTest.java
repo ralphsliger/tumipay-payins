@@ -45,6 +45,31 @@ class LedgerConstraintIntegrationTest {
   }
 
   @Test
+  void settlementOfATransferWithAnotherAmountIsRejectedAtCommit() throws SQLException {
+    assertCommitRejected(
+        connection -> {
+          recordTransfer(connection, new BigDecimal("99999999"));
+          insertEntry(connection, SETTLEMENT, "SETTLEMENT", null, AMOUNT);
+          insertPosting(connection, SETTLEMENT, custody(USDC_ETHEREUM), "DEBIT", AMOUNT);
+          insertPosting(connection, SETTLEMENT, liability(USDC_ETHEREUM), "CREDIT", AMOUNT);
+          settleOrder(connection, SETTLEMENT);
+        },
+        "23514");
+  }
+
+  @Test
+  void settlementWithoutARecordedTransferIsRejectedAtCommit() throws SQLException {
+    assertCommitRejected(
+        connection -> {
+          insertEntry(connection, SETTLEMENT, "SETTLEMENT", null, AMOUNT);
+          insertPosting(connection, SETTLEMENT, custody(USDC_ETHEREUM), "DEBIT", AMOUNT);
+          insertPosting(connection, SETTLEMENT, liability(USDC_ETHEREUM), "CREDIT", AMOUNT);
+          settleOrder(connection, SETTLEMENT);
+        },
+        "23514");
+  }
+
+  @Test
   void provisionsOneCustodyAccountPerDeploymentAndOneLiabilityPerMerchantDeployment()
       throws SQLException {
     assertThat(
@@ -267,6 +292,7 @@ class LedgerConstraintIntegrationTest {
   private static void settle(
       Connection connection, UUID entry, BigDecimal debit, BigDecimal credit, UUID creditAccount)
       throws SQLException {
+    recordTransfer(connection, AMOUNT);
     insertEntry(connection, entry, "SETTLEMENT", null, AMOUNT);
     insertPosting(connection, entry, custody(USDC_ETHEREUM), "DEBIT", debit);
     insertPosting(connection, entry, creditAccount, "CREDIT", credit);
@@ -340,6 +366,28 @@ class LedgerConstraintIntegrationTest {
         amount,
         reverses,
         POSTED_AT);
+  }
+
+  private static void recordTransfer(Connection connection, BigDecimal amount) throws SQLException {
+    update(
+        connection,
+        """
+        INSERT INTO transfer(id, pay_in_id, deployment_id, network_code, transaction_hash, log_index,
+            source_address, destination_address, amount, block_number, confirmations, occurred_at,
+            last_event_at, recorded_at)
+        SELECT gen_random_uuid(), ?, ?, 'ETHEREUM', ?, 0, ?, address, ?, 100, 12, ?, ?, ?
+        FROM deposit_address WHERE pay_in_id = ?
+        ON CONFLICT (network_code, transaction_hash, log_index) DO NOTHING
+        """,
+        ORDER,
+        USDC_ETHEREUM,
+        HASH,
+        "0x" + "1".repeat(40),
+        amount,
+        POSTED_AT,
+        POSTED_AT,
+        POSTED_AT,
+        ORDER);
   }
 
   private static void insertPosting(

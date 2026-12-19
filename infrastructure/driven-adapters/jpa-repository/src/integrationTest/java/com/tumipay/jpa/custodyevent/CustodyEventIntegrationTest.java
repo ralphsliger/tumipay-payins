@@ -231,6 +231,28 @@ class CustodyEventIntegrationTest {
   }
 
   @Test
+  void repeatingARecordedConflictLeavesTheProcessedReceiptUntouched() throws SQLException {
+    database.createAllocatedOrder(ORDER);
+    CustodyEvent detection = event("detected", CustodyEventType.TRANSFER_DETECTED, 3, FIRST_SEEN);
+    CustodyReceipt original = ingest(detection);
+    ingestion.ingest(detection, "changed bytes".getBytes(StandardCharsets.UTF_8));
+    processDue();
+    String processed =
+        database.text(
+            "SELECT status || '|' || attempts FROM custody_event WHERE id = ?",
+            original.receiptId());
+
+    ingestion.ingest(detection, "changed bytes".getBytes(StandardCharsets.UTF_8));
+
+    assertThat(processed).startsWith("PROCESSED|");
+    assertThat(
+            database.text(
+                "SELECT status || '|' || attempts FROM custody_event WHERE id = ?",
+                original.receiptId()))
+        .isEqualTo(processed);
+  }
+
+  @Test
   void conflictAfterConfirmationHoldsTheConfirmedOrder() throws SQLException {
     database.createAllocatedOrder(ORDER);
     CustodyEvent detection = event("detected", CustodyEventType.TRANSFER_DETECTED, 3, FIRST_SEEN);

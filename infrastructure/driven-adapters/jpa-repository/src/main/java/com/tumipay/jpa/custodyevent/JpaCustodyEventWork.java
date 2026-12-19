@@ -29,6 +29,8 @@ import java.util.UUID;
 import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionException;
@@ -37,6 +39,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 public final class JpaCustodyEventWork implements CustodyEventWork {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(JpaCustodyEventWork.class);
+  private static final int EXHAUST_BATCH = 100;
   private static final long MAXIMUM_BACKOFF_SECONDS = 300;
 
   private final EntityManager entityManager;
@@ -86,10 +89,17 @@ public final class JpaCustodyEventWork implements CustodyEventWork {
                         UPDATE custody_event
                         SET status = 'EXHAUSTED', processed_at = :now, last_failure = 'LEASE_EXPIRED',
                             lease_token = NULL, leased_until = NULL
-                        WHERE status = 'PENDING' AND attempts >= :maximum AND leased_until <= :now
+                        WHERE id IN (
+                            SELECT id FROM custody_event
+                            WHERE status = 'PENDING' AND leased_until <= :now
+                              AND attempts >= :maximum
+                            ORDER BY leased_until, id
+                            LIMIT :limit
+                            FOR UPDATE SKIP LOCKED)
                         """)
                     .setParameter("now", now)
                     .setParameter("maximum", maximumAttempts)
+                    .setParameter("limit", EXHAUST_BATCH)
                     .executeUpdate());
     return exhausted == null ? 0 : exhausted;
   }
@@ -132,7 +142,10 @@ public final class JpaCustodyEventWork implements CustodyEventWork {
       transaction.executeWithoutResult(status -> foldLocked(lease, decision));
     } catch (EventLeaseLost exception) {
       LOGGER.info("Custody receipt {} lease was lost before completion", lease.receiptId());
-    } catch (PersistenceException | TransactionException exception) {
+    } catch (DataIntegrityViolationException exception) {
+      LOGGER.error("Custody receipt {} violated a database invariant", lease.receiptId());
+      reschedule(lease, "INTEGRITY_VIOLATION");
+    } catch (PersistenceException | TransactionException | DataAccessException exception) {
       LOGGER.warn("Custody receipt {} could not be folded and is rescheduled", lease.receiptId());
       reschedule(lease, "STORAGE_UNAVAILABLE");
     }
