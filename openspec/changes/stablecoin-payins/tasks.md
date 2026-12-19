@@ -43,6 +43,6 @@
 - [x] 8.5 Apply the Phase 8 corrections: separate least-privilege migration, management port, correlation and error logging, independent workers, measured claim/index improvements, V6 settlement-transfer binding and repeated-conflict handling, each with tests.
 - [ ] 8.4 Execute clean-environment verification, final requirement/test audit and public defense/AI-disclosure/quality reports (P09).
 ## 9. Delivery — dependent on 8
-- [ ] 9.1 Apply patch-level security updates for vulnerable Boot-managed runtime libraries found by a local dependency scan; record remaining advisories.
+- [x] 9.1 Apply patch-level security updates for vulnerable Boot-managed runtime libraries found by a local dependency scan; record remaining advisories.
 - [ ] 9.2 Publish the executable Postman collection, synthetic environment and Newman runner under postman/.
 - [ ] 9.3 Publish the onboarding README, sanitized persistent agent instructions and AI usage log; align the CI artifact check.

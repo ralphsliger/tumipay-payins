@@ -28,6 +28,10 @@ subprojects {
     apply plugin: 'jacoco'
     apply plugin: 'io.spring.dependency-management'
 
+    ext['jackson-bom.version'] = '2.21.7'
+    ext['postgresql.version'] = '42.7.12'
+    ext['tomcat.version'] = '10.1.59'
+
     compileJava.dependsOn validateStructure
 
     java {
