@@ -3,11 +3,15 @@ package com.tumipay.jpa.custodyevent;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.tumipay.jpa.fixture.PostgreSqlCreationFixture;
 import com.tumipay.model.asset.AssetDeployment;
 import com.tumipay.model.custodyevent.CustodyEvent;
 import com.tumipay.model.custodyevent.CustodyEventType;
 import com.tumipay.model.custodyevent.CustodyReceipt;
+import com.tumipay.model.custodyevent.EventDisposition;
 import com.tumipay.model.custodyevent.EventLease;
 import com.tumipay.model.money.MinorUnits;
 import com.tumipay.model.payin.AddressAllocation;
@@ -22,7 +26,9 @@ import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.UUID;
@@ -37,6 +43,8 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
+import org.slf4j.event.KeyValuePair;
 
 class CustodyEventIntegrationTest {
 
@@ -118,6 +126,45 @@ class CustodyEventIntegrationTest {
     assertThat(database.count("SELECT count(*) FROM journal_entry WHERE pay_in_id = ?", ORDER))
         .isEqualTo(1);
     assertThat(statuses()).containsExactly("PROCESSED:APPLIED", "PROCESSED:APPLIED");
+  }
+
+  @Test
+  void committedFoldIsLoggedWithTheOrderAndTransferIdentity() throws SQLException {
+    database.createAllocatedOrder(ORDER);
+    CustodyReceipt receipt =
+        ingest(event("detected", CustodyEventType.TRANSFER_DETECTED, 3, FIRST_SEEN));
+    Logger logger = (Logger) LoggerFactory.getLogger(JpaCustodyEventWork.class);
+    ListAppender<ILoggingEvent> appender = new ListAppender<>();
+    appender.start();
+    logger.addAppender(appender);
+    try {
+      processDue();
+    } finally {
+      logger.detachAppender(appender);
+    }
+
+    assertThat(appender.list).hasSize(1);
+    Map<String, Object> fields = new HashMap<>();
+    for (KeyValuePair pair : appender.list.get(0).getKeyValuePairs()) {
+      fields.put(pair.key, pair.value);
+    }
+    assertThat(fields)
+        .containsExactlyInAnyOrderEntriesOf(
+            Map.of(
+                "receipt_id",
+                receipt.receiptId(),
+                "pay_in_id",
+                ORDER,
+                "network_code",
+                "ETHEREUM",
+                "tx_hash",
+                "0x" + "a".repeat(64),
+                "log_index",
+                0,
+                "disposition",
+                EventDisposition.APPLIED,
+                "state",
+                PayInState.DETECTED));
   }
 
   @Test

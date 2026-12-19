@@ -12,6 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tumipay.api.config.StrictJsonConfiguration;
 import com.tumipay.api.shared.ApiExceptionHandler;
+import com.tumipay.api.shared.CapturedLogs;
 import com.tumipay.model.asset.AssetDeployment;
 import com.tumipay.model.asset.gateways.AssetRegistry;
 import com.tumipay.model.custodyevent.CustodyReceipt;
@@ -29,6 +30,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -126,6 +128,37 @@ class CustodyEventHttpTest {
     assertThat(stored.deployment()).contains(USDC);
     assertThat(stored.event().identity().transactionHash()).isEqualTo("0x" + "a".repeat(64));
     assertThat(stored.event().eventAt()).isEqualTo(Instant.parse("2026-12-18T12:02:00Z"));
+  }
+
+  @Test
+  void logsTheReceiptAndTransferIdentityWithoutEventContent() throws Exception {
+    when(assets.findActiveDeployments("ETHEREUM")).thenReturn(List.of(USDC));
+    when(repository.accept(received.capture()))
+        .thenReturn(receipt(CustodyReceipt.Outcome.ACCEPTED));
+
+    try (CapturedLogs logs = new CapturedLogs(CustodyEventController.class)) {
+      mvc.perform(signed(EVENT)).andExpect(status().isAccepted());
+
+      assertThat(logs.events())
+          .singleElement()
+          .satisfies(
+              event -> {
+                assertThat(event.getFormattedMessage()).isEqualTo("Custody event received");
+                assertThat(CapturedLogs.fields(event))
+                    .containsExactlyInAnyOrderEntriesOf(
+                        Map.of(
+                            "receipt_id",
+                            RECEIPT,
+                            "network_code",
+                            "ETHEREUM",
+                            "tx_hash",
+                            "0x" + "a".repeat(64),
+                            "log_index",
+                            0,
+                            "outcome",
+                            CustodyReceipt.Outcome.ACCEPTED));
+              });
+    }
   }
 
   @Test

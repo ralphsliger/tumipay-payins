@@ -18,8 +18,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tumipay.api.shared.ApiExceptionHandler;
+import com.tumipay.api.shared.CapturedLogs;
 import com.tumipay.model.asset.gateways.AssetRegistry;
 import com.tumipay.model.creation.AllocationClaim;
+import com.tumipay.model.creation.CreationOutcome;
 import com.tumipay.model.creation.CreationRecord;
 import com.tumipay.model.creation.NewPayIn;
 import com.tumipay.model.creation.gateways.CreationStore;
@@ -32,6 +34,7 @@ import com.tumipay.usecase.creation.CreatePayInUseCase;
 import com.tumipay.usecase.payin.QueryPayInUseCase;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -107,6 +110,30 @@ class PayInCreationHttpTest {
       assertThat(result.getResponse().containsHeader("Location")).isFalse();
     }
     verifyNoInteractions(assets, merchants, destinations, provider);
+  }
+
+  @Test
+  void logsTheOrderIdentifierWithoutPayerData() throws Exception {
+    when(store.find(MERCHANT, "synthetic-key"))
+        .thenReturn(Optional.of(PayInHttpFixture.record(CreationRecord.Status.ALLOCATED)));
+    when(replies.find(ID))
+        .thenReturn(new CreationReplies.Reply(201, "{}".getBytes(StandardCharsets.UTF_8)));
+
+    try (CapturedLogs logs = new CapturedLogs(PayInController.class)) {
+      mvc.perform(request(BODY)).andExpect(status().isCreated());
+
+      assertThat(logs.events())
+          .singleElement()
+          .satisfies(
+              event -> {
+                assertThat(CapturedLogs.fields(event))
+                    .containsExactlyInAnyOrderEntriesOf(
+                        Map.of(
+                            "pay_in_id", ID, "creation_status", CreationOutcome.Status.ALLOCATED));
+                assertThat(event.getFormattedMessage())
+                    .doesNotContain("Synthetic Payer", "payer@example.com");
+              });
+    }
   }
 
   @ParameterizedTest

@@ -11,6 +11,8 @@ import java.net.URI;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -24,6 +26,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/v1/pay-ins")
 public final class PayInController {
+  private static final Logger LOGGER = LoggerFactory.getLogger(PayInController.class);
   private final CreatePayInUseCase creation;
   private final QueryPayInUseCase queries;
   private final CreationReplies replies;
@@ -43,6 +46,11 @@ public final class PayInController {
     RequestValues.query(request, Set.of());
     CreationOutcome outcome =
         creation.execute(CreationRequestMapper.toDetails(body), idempotencyKey);
+    LOGGER
+        .atInfo()
+        .addKeyValue("pay_in_id", outcome.payInId())
+        .addKeyValue("creation_status", outcome.status())
+        .log("Pay-in creation handled");
     return switch (outcome.status()) {
       case ALLOCATED, PERMANENT_FAILURE -> completed(outcome.payInId());
       case BUSY ->

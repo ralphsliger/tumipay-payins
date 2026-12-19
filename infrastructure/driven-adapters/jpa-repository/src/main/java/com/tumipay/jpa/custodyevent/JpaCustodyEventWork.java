@@ -15,9 +15,11 @@ import com.tumipay.model.custodyevent.TransferGuard;
 import com.tumipay.model.custodyevent.gateways.CustodyEventWork;
 import com.tumipay.model.payin.PayIn;
 import com.tumipay.model.payin.PayInChange;
+import com.tumipay.model.payin.PayInState;
 import com.tumipay.model.time.TimestampPrecision;
 import com.tumipay.model.transfer.ChainAddress;
 import com.tumipay.model.transfer.OnChainTransfer;
+import com.tumipay.model.transfer.TransferIdentity;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceException;
 import java.time.Clock;
@@ -29,6 +31,7 @@ import java.util.UUID;
 import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.spi.LoggingEventBuilder;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -139,7 +142,7 @@ public final class JpaCustodyEventWork implements CustodyEventWork {
   @Override
   public void fold(EventLease lease, Function<EventFold, FoldOutcome> decision) {
     try {
-      transaction.executeWithoutResult(status -> foldLocked(lease, decision));
+      logFolded(transaction.execute(status -> foldLocked(lease, decision)));
     } catch (EventLeaseLost exception) {
       LOGGER.info("Custody receipt {} lease was lost before completion", lease.receiptId());
     } catch (DataIntegrityViolationException exception) {
@@ -175,7 +178,7 @@ public final class JpaCustodyEventWork implements CustodyEventWork {
                 .executeUpdate());
   }
 
-  private void foldLocked(EventLease lease, Function<EventFold, FoldOutcome> decision) {
+  private FoldedReceipt foldLocked(EventLease lease, Function<EventFold, FoldOutcome> decision) {
     ObservationRows.Observation observation = observations.read(lease.receiptId());
     String network = observation.event().identity().networkCode();
     Optional<TransferGuard> guard =
@@ -204,6 +207,12 @@ public final class JpaCustodyEventWork implements CustodyEventWork {
                     && observations.otherUnresolved(
                         lease.receiptId(), network, observation.routingAddress().orElseThrow())));
     apply(lease, observation, owner, before, outcome);
+    return new FoldedReceipt(
+        lease.receiptId(),
+        owner.map(PayInEntity::id),
+        observation.event().identity(),
+        outcome.disposition(),
+        outcome.change().map(change -> change.payIn().state()));
   }
 
   private TransferGuard lockGuard(ObservationRows.Observation observation) {
@@ -231,15 +240,32 @@ public final class JpaCustodyEventWork implements CustodyEventWork {
       changes.apply(owner.orElseThrow(), change);
     }
     observations.complete(lease, outcome.disposition(), now, now.plus(backoff(lease.attempts())));
-    if (outcome.disposition() != EventDisposition.APPLIED) {
-      LOGGER.info(
-          "Custody receipt {} disposition {}", observation.receiptId(), outcome.disposition());
-    }
+  }
+
+  private static void logFolded(FoldedReceipt folded) {
+    LoggingEventBuilder entry =
+        LOGGER
+            .atInfo()
+            .addKeyValue("receipt_id", folded.receiptId())
+            .addKeyValue("network_code", folded.transfer().networkCode())
+            .addKeyValue("tx_hash", folded.transfer().transactionHash())
+            .addKeyValue("log_index", folded.transfer().logIndex())
+            .addKeyValue("disposition", folded.disposition());
+    folded.payInId().ifPresent(payInId -> entry.addKeyValue("pay_in_id", payInId));
+    folded.state().ifPresent(state -> entry.addKeyValue("state", state));
+    entry.log("Custody receipt folded");
   }
 
   private Instant now() {
     return TimestampPrecision.canonical(clock.instant());
   }
+
+  private record FoldedReceipt(
+      UUID receiptId,
+      Optional<UUID> payInId,
+      TransferIdentity transfer,
+      EventDisposition disposition,
+      Optional<PayInState> state) {}
 
   private static Duration backoff(int attempts) {
     int exponent = Math.min(Math.max(attempts - 1, 0), 9);
