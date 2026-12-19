@@ -65,3 +65,8 @@ Settlement SHALL be evaluated under the transfer and address guards that ingesti
 #### Scenario: Unresolved receipts defer settlement
 - **WHEN** an order reaches its confirmation threshold while another receipt routed to its address is unresolved
 - **THEN** the order may become CONFIRMED but no settlement is posted until the fold of a later receipt finds none unresolved, and exhaustion alone never enables it.
+### Requirement: Conflicts never reverse valid settlement
+A conflicting duplicate SHALL NOT reverse or invalidate an existing settlement. It SHALL hold the original owner with CONFLICTING_TRANSFER_FACTS, and only a reorganization of the credited identity SHALL append a reversal.
+#### Scenario: Conflict after settlement
+- **WHEN** changed bytes for an already settled transfer's event arrive
+- **THEN** the order is held with CONFLICTING_TRANSFER_FACTS, its settlement and the merchant balance are unchanged, and the claimed destination's order is unaffected.

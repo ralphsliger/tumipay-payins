@@ -92,7 +92,9 @@ paths:
                 and ignores stale per-order sequence. HTTP is not exactly once.
                 2xx succeeds; transport/408/425/429/5xx retry; other 4xx/redirects fail.
                 Default eight total attempts, full-jitter base 1s cap300s backoff,
-                connect2s and total5s timeouts. Exact allowlisted safe HTTPS only.
+                connect 2s and read 5s timeouts. Exact allowlisted safe HTTPS only.
+                Exhausted or failed notifications block later ones of the same order
+                until an audited operator redrive.
               security: []
               parameters:
                 - name: X-TumiPay-Signature

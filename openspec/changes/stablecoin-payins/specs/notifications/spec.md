@@ -5,7 +5,7 @@ Every genuine lifecycle transition and financial compensation reason update SHAL
 - **WHEN** settlement or state change fails before commit
 - **THEN** neither its history/financial effects nor its notification remain committed.
 ### Requirement: Bounded signed at-least-once delivery
-Notifier SHALL sign the stored bytes using external per-merchant HMAC-SHA256, retain notification ID/bytes across retries, use finite timeouts/concurrency and configurable capped backoff/attempts, and persist delivery failure categories. The contract SHALL explicitly be at least once, not HTTP exactly once.
+Notifier SHALL sign the stored bytes using external per-merchant HMAC-SHA256, retain notification ID/bytes across retries, use finite connect and read timeouts, send sequentially per instance in bounded batches, use configurable capped full-jitter backoff/attempts, and persist an immutable audit of every finished attempt with its outcome and failure category. The contract SHALL explicitly be at least once, not HTTP exactly once.
 #### Scenario: Lost successful response
 - **WHEN** merchant received a notification but response or local completion is lost
 - **THEN** a retry may redeliver the same notification ID and same signed body for merchant deduplication.
@@ -25,3 +25,23 @@ Merchant destinations SHALL be exact operator-allowlisted HTTPS hosts on port 44
 #### Scenario: SSRF or redirect attempt
 - **WHEN** a URL targets loopback/private/link-local/metadata/mapped IPv6, resolves nonpublic, redirects or is absent from the exact allowlist
 - **THEN** reject registration or dispatch safely without making an unsafe request and record no secret-bearing error.
+### Requirement: Delivery never changes committed accounting
+Notification delivery SHALL run outside business transactions and its success, failure, exhaustion or redrive SHALL NOT modify pay-in state, history, transfers, journal entries or postings.
+#### Scenario: Merchant unavailable after settlement
+- **WHEN** every delivery attempt for a settlement notification fails until exhaustion
+- **THEN** the settlement, its postings and the merchant balance stay exactly as committed.
+### Requirement: Audited operational recovery
+Only an operator role SHALL move FAILED or EXHAUSTED notifications, and EXHAUSTED or QUARANTINED custody receipts, back to processing, through database functions that require a safe incident reference, write an immutable audit row and preserve identities and bytes. The runtime role SHALL be unable to do so.
+#### Scenario: Redrive after a fixed merchant endpoint
+- **WHEN** an operator redrives an exhausted notification with an incident reference
+- **THEN** it is delivered again with the same notification ID, bytes and signature, later sequences of the order become eligible after it, and the audit records the previous attempts and token.
+### Requirement: Observable stuck work
+The application SHALL expose counts of pending, in-flight, failed and exhausted notifications, the age of the oldest pending notification and counts of pending, exhausted and quarantined custody receipts as metrics, and SHALL log a warning without personal data when work becomes FAILED or EXHAUSTED.
+#### Scenario: Notification exhausted
+- **WHEN** a notification reaches its attempt limit
+- **THEN** the exhausted gauge increases and a warning names only the notification and order identifiers.
+### Requirement: Isolated simulation receiver
+An explicit simulation egress mode SHALL send every delivery to one configured receiver URL only and SHALL be disabled by default; the default mode SHALL apply the full public egress policy.
+#### Scenario: Local end-to-end run
+- **WHEN** the Compose simulation profile runs the local merchant receiver
+- **THEN** deliveries reach only that receiver, are signature-verified and deduplicated there, and no other private destination becomes reachable.
