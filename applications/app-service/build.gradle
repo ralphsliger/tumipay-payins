@@ -1,10 +1,10 @@
 apply plugin: 'org.springframework.boot'
 
 dependencies {
+    implementation project(':persistence')
 	testImplementation 'com.fasterxml.jackson.core:jackson-databind'
     implementation project(':merchant-notification')
     implementation project(':custody-simulator')
-    implementation project(':jpa-repository')
     implementation project(':api-rest')
     implementation project(':model')
     implementation project(':usecase')

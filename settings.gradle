@@ -14,9 +14,9 @@ project(':model').projectDir = file('./domain/model')
 project(':usecase').projectDir = file('./domain/usecase')
 include ':api-rest'
 project(':api-rest').projectDir = file('./infrastructure/entry-points/api-rest')
-include ':jpa-repository'
-project(':jpa-repository').projectDir = file('./infrastructure/driven-adapters/jpa-repository')
 include ':custody-simulator'
 project(':custody-simulator').projectDir = file('./infrastructure/driven-adapters/custody-simulator')
 include ':merchant-notification'
 project(':merchant-notification').projectDir = file('./infrastructure/driven-adapters/merchant-notification')
+include ':persistence'
+project(':persistence').projectDir = file('./infrastructure/driven-adapters/persistence')

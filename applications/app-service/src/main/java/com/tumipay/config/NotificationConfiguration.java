@@ -1,11 +1,11 @@
 package com.tumipay.config;
 
-import com.tumipay.jpa.notification.JpaNotificationDeliveries;
-import com.tumipay.jpa.operations.JpaOperationalBacklog;
 import com.tumipay.model.notificationdelivery.RetryPolicy;
 import com.tumipay.notification.ExactHttpsWebhookDestinations;
 import com.tumipay.notification.PublicAddressResolver;
 import com.tumipay.notification.RestClientMerchantWebhookSender;
+import com.tumipay.persistence.notification.JpaNotificationDeliveries;
+import com.tumipay.persistence.operations.JpaOperationalBacklog;
 import com.tumipay.usecase.dispatchnotifications.DispatchNotificationsUseCase;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;

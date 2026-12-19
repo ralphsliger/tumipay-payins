@@ -132,7 +132,7 @@ flowchart TB
     nj["NotificationDispatchJob"]
   end
   subgraph outbound["Driven adapters"]
-    jpa["jpa-repository: creation store, inbox, fold, journal, outbox"]
+    persistence["persistence: creation store, inbox, fold, journal, outbox"]
     sim["custody-simulator: DeterministicCustodyProvider"]
     notif["merchant-notification: RestClient sender, SSRF-safe resolver"]
   end
@@ -145,14 +145,14 @@ flowchart TB
   cj --> fold
   nj --> dispatch
   create & query & ingest & fold & dispatch --> domain
-  create -. port .-> jpa
+  create -. port .-> persistence
   create -. port .-> sim
-  ingest -. port .-> jpa
-  fold -. port .-> jpa
-  dispatch -. port .-> jpa
+  ingest -. port .-> persistence
+  fold -. port .-> persistence
+  dispatch -. port .-> persistence
   dispatch -. port .-> notif
-  query -. port .-> jpa
-  jpa --> pg
+  query -. port .-> persistence
+  persistence --> pg
 ```
 
 ### Hexagonal modules and dependencies
@@ -163,17 +163,17 @@ flowchart BT
   model["domain/model: entities, value objects, ports (gateways)"]
   usecase["domain/usecase: application orchestration"]
   api["entry-points/api-rest: Spring MVC"]
-  jpa["driven-adapters/jpa-repository: JPA, native SQL"]
+  persistence["driven-adapters/persistence: JPA, native SQL"]
   sim["driven-adapters/custody-simulator"]
   notif["driven-adapters/merchant-notification: RestClient, HttpClient 5"]
   app["applications/app-service: Spring Boot, explicit bean wiring, schedulers"]
   usecase --> model
   api --> usecase
   api --> model
-  jpa --> model
+  persistence --> model
   sim --> model
   notif --> model
-  app --> api & jpa & sim & notif & usecase & model
+  app --> api & persistence & sim & notif & usecase & model
 ```
 
 ```text
@@ -182,7 +182,7 @@ domain/model/                    PayIn aggregate, transfers, ledger, money, port
 domain/usecase/                  creation, payin, ingestcustodyevent, processcustodyevents,
                                  querymerchantbalance, dispatchnotifications
 infrastructure/entry-points/api-rest/                 controllers, DTOs, static mappers, error envelope
-infrastructure/driven-adapters/jpa-repository/        persistence, Flyway migrations (V1-V6), integration tests
+infrastructure/driven-adapters/persistence/           JPA, native SQL, Flyway migrations (V1-V6), integration tests
 infrastructure/driven-adapters/custody-simulator/     deterministic CustodyProvider
 infrastructure/driven-adapters/merchant-notification/ signed webhook sender, SSRF-safe egress
 deployment/                      Dockerfiles, PostgreSQL role bootstrap, local merchant receiver
@@ -198,7 +198,7 @@ postman/                         executable collection, synthetic environment, N
   - `JournalEntry` owns double-entry conservation. `MerchantBalance` owns exact mixed-precision aggregation.
 - **Use cases (`usecase`).** They orchestrate ports and read time from an injected `Clock`. They never open transactions themselves: a port method is one transaction boundary.
 - **Adapters.**
-  - JPA is used only in `jpa-repository`. Concurrency-critical paths use native SQL with explicit row locks, `SKIP LOCKED` claims and fencing tokens.
+  - JPA is used only in `persistence`. Concurrency-critical paths use native SQL with explicit row locks, `SKIP LOCKED` claims and fencing tokens.
   - HTTP egress is used only in `merchant-notification`.
   - Mappers are static utility classes.
 - **Composition.** `app-service` wires every bean through explicit constructors; there is no field injection or `@Autowired`.
@@ -451,7 +451,7 @@ Delivery is at least once: merchants deduplicate by `X-Notification-Id` and igno
 ---
 
 ## 7. Database architecture
-Flyway migrations `V1` to `V6` define 25 tables. They live in `infrastructure/driven-adapters/jpa-repository/src/main/resources/db/migration`.
+Flyway migrations `V1` to `V6` define 25 tables. They live in `infrastructure/driven-adapters/persistence/src/main/resources/db/migration`.
 
 ```mermaid
 erDiagram
@@ -1035,7 +1035,7 @@ It exits non-zero on any failed assertion.
 | `merchant-notification` | 66 | Signing, retry classification, SSRF resolver (private, mapped and reserved ranges), redirects, timeouts against a local HTTP server |
 | `custody-simulator` | 16 | Deterministic allocation and failure modes |
 | `app-service` | 15 | ArchUnit boundaries (no Spring or JPA in domain, no field injection), wiring |
-| `jpa-repository` (integration) | 103 | Migrations, triggers and grants, runtime-role denials, inbox and outbox claims, fencing, settlement and reversal, concurrency races |
+| `persistence` (integration) | 103 | Migrations, triggers and grants, runtime-role denials, inbox and outbox claims, fencing, settlement and reversal, concurrency races |
 
 The assessment's minimum scenarios, as integration tests:
 

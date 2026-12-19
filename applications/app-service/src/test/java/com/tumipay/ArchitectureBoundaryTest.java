@@ -29,7 +29,7 @@ class ArchitectureBoundaryTest {
         .contains(
             "com.tumipay.MainApplication",
             "com.tumipay.api.contract.OpenApiController",
-            "com.tumipay.jpa.registry.JpaAssetRegistry");
+            "com.tumipay.persistence.registry.JpaAssetRegistry");
   }
 
   @Test
@@ -39,7 +39,7 @@ class ArchitectureBoundaryTest {
         .resideInAPackage("com.tumipay.api..")
         .should()
         .dependOnClassesThat()
-        .resideInAPackage("com.tumipay.jpa..")
+        .resideInAPackage("com.tumipay.persistence..")
         .check(productionClasses);
   }
 
@@ -47,7 +47,7 @@ class ArchitectureBoundaryTest {
   void shouldKeepPersistenceIndependentOfHttpEntryPoint() {
     noClasses()
         .that()
-        .resideInAPackage("com.tumipay.jpa..")
+        .resideInAPackage("com.tumipay.persistence..")
         .should()
         .dependOnClassesThat()
         .resideInAPackage("com.tumipay.api..")

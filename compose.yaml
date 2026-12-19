@@ -32,7 +32,7 @@ services:
       FLYWAY_CLEAN_DISABLED: "true"
       FLYWAY_CONNECT_RETRIES: "10"
     volumes:
-      - ./infrastructure/driven-adapters/jpa-repository/src/main/resources/db/migration:/flyway/sql:ro
+      - ./infrastructure/driven-adapters/persistence/src/main/resources/db/migration:/flyway/sql:ro
     read_only: true
     tmpfs:
       - /tmp
