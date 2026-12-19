@@ -16,8 +16,14 @@ final class CreationRecoveryJob {
   @Scheduled(
       initialDelayString = "${tumipay.pay-ins.recovery-interval}",
       fixedDelayString = "${tumipay.pay-ins.recovery-interval}")
-  void run() {
+  void recoverAllocations() {
     recovery.recoverAllocations(batchSize);
+  }
+
+  @Scheduled(
+      initialDelayString = "${tumipay.pay-ins.recovery-interval}",
+      fixedDelayString = "${tumipay.pay-ins.recovery-interval}")
+  void expireUnpaid() {
     recovery.expireUnpaid(batchSize);
   }
 }
