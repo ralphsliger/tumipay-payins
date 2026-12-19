@@ -2,8 +2,8 @@ package com.tumipay.api.balance;
 
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
-import com.tumipay.api.payin.PayInApiMapper;
-import com.tumipay.api.payin.PayInRequestValues;
+import com.tumipay.api.shared.Envelope;
+import com.tumipay.api.shared.RequestValues;
 import com.tumipay.model.creation.CreationProblem;
 import com.tumipay.model.ledger.MerchantBalance;
 import com.tumipay.usecase.querymerchantbalance.QueryMerchantBalanceUseCase;
@@ -24,19 +24,17 @@ public final class MerchantBalanceController {
   }
 
   @GetMapping("/api/v1/merchants/{merchant_id}/balances/{asset_code}")
-  public PayInApiMapper.Envelope<Balance> balance(
+  public Envelope<Balance> balance(
       @PathVariable("merchant_id") String merchantId,
       @PathVariable("asset_code") String assetCode,
       HttpServletRequest request) {
-    PayInRequestValues.query(request, Set.of());
-    UUID merchant = PayInRequestValues.identifier(merchantId, "merchant_id");
+    RequestValues.query(request, Set.of());
+    UUID merchant = RequestValues.identifier(merchantId, "merchant_id");
     if (!assetCode.matches("[A-Z][A-Z0-9]{0,15}")) {
       throw CreationProblem.invalid("asset_code");
     }
     MerchantBalance balance = balances.balance(merchant, assetCode);
-    return new PayInApiMapper.Envelope<>(
-        "000",
-        "Successful operation",
+    return Envelope.success(
         new Balance(
             balance.merchantId(),
             balance.assetCode(),

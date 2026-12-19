@@ -11,7 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tumipay.api.config.StrictJsonConfiguration;
-import com.tumipay.api.payin.PayInExceptionHandler;
+import com.tumipay.api.shared.ApiExceptionHandler;
 import com.tumipay.model.asset.AssetDeployment;
 import com.tumipay.model.asset.gateways.AssetRegistry;
 import com.tumipay.model.creation.CreationProblem;
@@ -94,7 +94,7 @@ class CustodyEventHttpTest {
             validation.getValidator());
     mvc =
         MockMvcBuilders.standaloneSetup(controller)
-            .setControllerAdvice(new PayInExceptionHandler())
+            .setControllerAdvice(new ApiExceptionHandler())
             .setMessageConverters(
                 new ByteArrayHttpMessageConverter(), new MappingJackson2HttpMessageConverter(json))
             .build();

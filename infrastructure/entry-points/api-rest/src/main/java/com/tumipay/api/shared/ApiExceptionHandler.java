@@ -1,4 +1,4 @@
-package com.tumipay.api.payin;
+package com.tumipay.api.shared;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.exc.StreamConstraintsException;
@@ -24,7 +24,7 @@ import org.springframework.web.servlet.NoHandlerFoundException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 @RestControllerAdvice
-public final class PayInExceptionHandler {
+public final class ApiExceptionHandler {
   private static final Set<String> SAFE_FIELDS =
       Set.of(
           "body",
@@ -192,7 +192,7 @@ public final class PayInExceptionHandler {
                 spec.code(),
                 spec.message(),
                 spec.error(),
-                PayInRequestValues.correlation(request),
+                RequestValues.correlation(request),
                 null,
                 fields));
   }

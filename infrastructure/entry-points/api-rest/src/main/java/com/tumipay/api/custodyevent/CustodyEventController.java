@@ -3,7 +3,7 @@ package com.tumipay.api.custodyevent;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
-import com.tumipay.api.payin.PayInApiMapper;
+import com.tumipay.api.shared.Envelope;
 import com.tumipay.model.creation.CreationProblem;
 import com.tumipay.model.custodyevent.CustodyReceipt;
 import com.tumipay.usecase.ingestcustodyevent.IngestCustodyEventUseCase;
@@ -47,7 +47,7 @@ public final class CustodyEventController {
   }
 
   @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
-  public ResponseEntity<PayInApiMapper.Envelope<Receipt>> ingest(
+  public ResponseEntity<Envelope<Receipt>> ingest(
       @RequestHeader(name = "X-Custody-Signature", required = false) String signature,
       @RequestHeader(name = "Content-Encoding", required = false) String encoding,
       HttpServletRequest request)
@@ -65,9 +65,7 @@ public final class CustodyEventController {
     }
     return ResponseEntity.status(HttpStatus.ACCEPTED)
         .body(
-            new PayInApiMapper.Envelope<>(
-                "000",
-                "Successful operation",
+            Envelope.success(
                 new Receipt(
                     receipt.receiptId().toString(),
                     receipt.eventId(),

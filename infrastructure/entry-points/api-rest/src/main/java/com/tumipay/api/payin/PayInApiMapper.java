@@ -2,6 +2,8 @@ package com.tumipay.api.payin;
 
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
+import com.tumipay.api.shared.ApiErrors;
+import com.tumipay.api.shared.Envelope;
 import com.tumipay.model.asset.AssetDeployment;
 import com.tumipay.model.payin.PayInSnapshot;
 import com.tumipay.model.payin.PayInState;
@@ -19,7 +21,7 @@ public final class PayInApiMapper {
   private PayInApiMapper() {}
 
   public static Envelope<Order> creation(PayInSnapshot snapshot) {
-    return success(order(snapshot));
+    return Envelope.success(order(snapshot));
   }
 
   public static Envelope<?> permanentFailure(UUID payInId) {
@@ -48,7 +50,7 @@ public final class PayInApiMapper {
   }
 
   public static Envelope<Detail> detail(PayInDetails details) {
-    return success(
+    return Envelope.success(
         new Detail(
             order(details.order()),
             transferPage(details.transfers()),
@@ -56,11 +58,11 @@ public final class PayInApiMapper {
   }
 
   public static Envelope<Page<History>> history(HistoryPage page) {
-    return success(historyPage(page));
+    return Envelope.success(historyPage(page));
   }
 
   public static Envelope<Page<Transfer>> transfers(TransferPage page) {
-    return success(transferPage(page));
+    return Envelope.success(transferPage(page));
   }
 
   private static Order order(PayInSnapshot snapshot) {
@@ -131,13 +133,6 @@ public final class PayInApiMapper {
         facts.occurredAt().toString(),
         item.recordedAt().toString());
   }
-
-  private static <T> Envelope<T> success(T payload) {
-    return new Envelope<>("000", "Successful operation", payload);
-  }
-
-  @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
-  public record Envelope<T>(String responseCode, String responseMessage, T payload) {}
 
   @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
   public record Order(

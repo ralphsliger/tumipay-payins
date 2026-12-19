@@ -1,5 +1,8 @@
 package com.tumipay.api.payin;
 
+import com.tumipay.api.shared.ApiErrors;
+import com.tumipay.api.shared.Envelope;
+import com.tumipay.api.shared.RequestValues;
 import com.tumipay.model.creation.CreationOutcome;
 import com.tumipay.usecase.creation.CreatePayInUseCase;
 import com.tumipay.usecase.payin.QueryPayInUseCase;
@@ -37,7 +40,7 @@ public final class PayInController {
       @RequestBody CreatePayInRequest body,
       @RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey,
       HttpServletRequest request) {
-    PayInRequestValues.query(request, Set.of());
+    RequestValues.query(request, Set.of());
     CreationOutcome outcome =
         creation.execute(CreationRequestMapper.toDetails(body), idempotencyKey);
     return switch (outcome.status()) {
@@ -56,34 +59,33 @@ public final class PayInController {
   }
 
   @GetMapping("/{pay_in_id}")
-  public PayInApiMapper.Envelope<PayInApiMapper.Detail> detail(
+  public Envelope<PayInApiMapper.Detail> detail(
       @PathVariable("pay_in_id") String payInId, HttpServletRequest request) {
-    PayInRequestValues.query(request, Set.of());
-    return PayInApiMapper.detail(
-        queries.detail(PayInRequestValues.identifier(payInId, "pay_in_id")));
+    RequestValues.query(request, Set.of());
+    return PayInApiMapper.detail(queries.detail(RequestValues.identifier(payInId, "pay_in_id")));
   }
 
   @GetMapping("/{pay_in_id}/state-history")
-  public PayInApiMapper.Envelope<PayInApiMapper.Page<PayInApiMapper.History>> history(
+  public Envelope<PayInApiMapper.Page<PayInApiMapper.History>> history(
       @PathVariable("pay_in_id") String payInId, HttpServletRequest request) {
-    PayInRequestValues.query(request, Set.of("limit", "cursor"));
-    UUID parent = PayInRequestValues.identifier(payInId, "pay_in_id");
+    RequestValues.query(request, Set.of("limit", "cursor"));
+    UUID parent = RequestValues.identifier(payInId, "pay_in_id");
     return PayInApiMapper.history(
         queries.history(
             parent,
-            PayInRequestValues.limit(request.getParameter("limit")),
+            RequestValues.limit(request.getParameter("limit")),
             PayInCursorCodec.history(request.getParameter("cursor"), parent)));
   }
 
   @GetMapping("/{pay_in_id}/transfers")
-  public PayInApiMapper.Envelope<PayInApiMapper.Page<PayInApiMapper.Transfer>> transfers(
+  public Envelope<PayInApiMapper.Page<PayInApiMapper.Transfer>> transfers(
       @PathVariable("pay_in_id") String payInId, HttpServletRequest request) {
-    PayInRequestValues.query(request, Set.of("limit", "cursor"));
-    UUID parent = PayInRequestValues.identifier(payInId, "pay_in_id");
+    RequestValues.query(request, Set.of("limit", "cursor"));
+    UUID parent = RequestValues.identifier(payInId, "pay_in_id");
     return PayInApiMapper.transfers(
         queries.transfers(
             parent,
-            PayInRequestValues.limit(request.getParameter("limit")),
+            RequestValues.limit(request.getParameter("limit")),
             PayInCursorCodec.transfers(request.getParameter("cursor"), parent)));
   }
 
@@ -112,7 +114,7 @@ public final class PayInController {
                 code,
                 message,
                 error,
-                PayInRequestValues.correlation(request),
+                RequestValues.correlation(request),
                 outcome.payInId(),
                 List.of()));
   }

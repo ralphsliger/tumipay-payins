@@ -1,4 +1,4 @@
-package com.tumipay.api.payin;
+package com.tumipay.api.shared;
 
 import com.tumipay.model.creation.CreationProblem;
 import jakarta.servlet.http.HttpServletRequest;
@@ -6,8 +6,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
-public final class PayInRequestValues {
-  private PayInRequestValues() {}
+public final class RequestValues {
+  private RequestValues() {}
 
   public static UUID identifier(String value, String field) {
     if (value == null
@@ -18,7 +18,7 @@ public final class PayInRequestValues {
     return UUID.fromString(value);
   }
 
-  static int limit(String value) {
+  public static int limit(String value) {
     if (value == null) {
       return 20;
     }
@@ -40,7 +40,7 @@ public final class PayInRequestValues {
     }
   }
 
-  static String correlation(HttpServletRequest request) {
+  public static String correlation(HttpServletRequest request) {
     String provided = request.getHeader("X-Correlation-Id");
     if (provided != null && provided.matches("[A-Za-z0-9._:-]{1,64}")) {
       return provided;

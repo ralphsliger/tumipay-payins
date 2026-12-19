@@ -1,5 +1,6 @@
 package com.tumipay.api.payin;
 
+import com.tumipay.api.shared.RequestValues;
 import com.tumipay.model.creation.CreationProblem;
 import com.tumipay.model.payin.query.HistoryPage;
 import com.tumipay.model.payin.query.TransferPage;
@@ -45,7 +46,7 @@ public final class PayInCursorCodec {
     try {
       return Optional.of(
           new TransferPage.Cursor(
-              parent, Instant.parse(parts[2]), PayInRequestValues.identifier(parts[3], "cursor")));
+              parent, Instant.parse(parts[2]), RequestValues.identifier(parts[3], "cursor")));
     } catch (IllegalArgumentException | DateTimeParseException exception) {
       throw CreationProblem.invalid("cursor");
     }

@@ -1,5 +1,6 @@
 package com.tumipay.api.payin;
 
+import com.tumipay.api.shared.RequestValues;
 import com.tumipay.model.creation.CreationDetails;
 import com.tumipay.model.creation.CreationProblem;
 import com.tumipay.model.creation.PayerDetails;
@@ -17,7 +18,7 @@ final class CreationRequestMapper {
 
   static CreationDetails toDetails(CreatePayInRequest request) {
     return new CreationDetails(
-        PayInRequestValues.identifier(request.merchantId(), "merchant_id"),
+        RequestValues.identifier(request.merchantId(), "merchant_id"),
         request.clientOrderId(),
         amount(request.expectedAmount()),
         request.assetCode(),

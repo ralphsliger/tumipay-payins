@@ -1,22 +1,21 @@
-package com.tumipay.api.payin;
+package com.tumipay.api.shared;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.List;
 import java.util.UUID;
 
-final class ApiErrors {
+public final class ApiErrors {
   private ApiErrors() {}
 
-  static PayInApiMapper.Envelope<Payload> envelope(
+  public static Envelope<Payload> envelope(
       String code,
       String message,
       String error,
       String correlationId,
       UUID payInId,
       List<String> fields) {
-    return new PayInApiMapper.Envelope<>(
-        code, message, new Payload(error, correlationId, payInId, fields));
+    return new Envelope<>(code, message, new Payload(error, correlationId, payInId, fields));
   }
 
   record Payload(

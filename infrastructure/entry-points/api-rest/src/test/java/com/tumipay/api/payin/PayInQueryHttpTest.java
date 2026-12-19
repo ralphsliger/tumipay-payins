@@ -13,6 +13,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.tumipay.api.shared.ApiExceptionHandler;
 import com.tumipay.model.creation.CreationProblem;
 import com.tumipay.model.exception.DomainRuleViolation;
 import com.tumipay.model.payin.gateways.PayInReadStore;
@@ -45,7 +46,7 @@ class PayInQueryHttpTest {
                     mock(CreatePayInUseCase.class),
                     new QueryPayInUseCase(store),
                     mock(CreationReplies.class)))
-            .setControllerAdvice(new PayInExceptionHandler())
+            .setControllerAdvice(new ApiExceptionHandler())
             .build();
   }
 

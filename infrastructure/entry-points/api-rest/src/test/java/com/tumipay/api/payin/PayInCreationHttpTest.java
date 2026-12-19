@@ -17,6 +17,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.tumipay.api.shared.ApiExceptionHandler;
 import com.tumipay.model.asset.gateways.AssetRegistry;
 import com.tumipay.model.creation.AllocationClaim;
 import com.tumipay.model.creation.CreationRecord;
@@ -74,7 +75,7 @@ class PayInCreationHttpTest {
         MockMvcBuilders.standaloneSetup(
                 new PayInController(
                     creation, new QueryPayInUseCase(mock(PayInReadStore.class)), replies))
-            .setControllerAdvice(new PayInExceptionHandler())
+            .setControllerAdvice(new ApiExceptionHandler())
             .setMessageConverters(
                 new ByteArrayHttpMessageConverter(),
                 new MappingJackson2HttpMessageConverter(PayInHttpFixture.strictJson()))
