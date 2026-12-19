@@ -51,10 +51,6 @@ public final class PayIn {
     return new PayInChange(Optional.empty(), payIn, List.of(transition), Optional.empty());
   }
 
-  public static PayIn restore(PayInSnapshot snapshot) {
-    return restore(snapshot, Optional.empty(), Optional.empty());
-  }
-
   public static PayIn restore(
       PayInSnapshot snapshot, Optional<JournalEntry> original, Optional<JournalEntry> reversal) {
     Objects.requireNonNull(original);

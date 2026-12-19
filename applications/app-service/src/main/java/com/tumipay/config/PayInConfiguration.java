@@ -3,6 +3,7 @@ package com.tumipay.config;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tumipay.api.payin.CreationReplies;
 import com.tumipay.custody.DeterministicCustodyProvider;
+import com.tumipay.jpa.creation.CreationPayloads;
 import com.tumipay.jpa.creation.JpaCreationStore;
 import com.tumipay.jpa.creation.StoredCreationReply;
 import com.tumipay.jpa.payin.JpaPayInReadStore;
@@ -38,19 +39,24 @@ public class PayInConfiguration {
   }
 
   @Bean
+  public CreationPayloads creationPayloads(ObjectMapper json) {
+    return new JsonCreationPayloads(json);
+  }
+
+  @Bean
   public JpaCreationStore creationStore(
       EntityManager payInEntityManager,
       PlatformTransactionManager transactions,
       JpaAssetRegistry assetRegistry,
       Clock clock,
-      ObjectMapper json,
+      CreationPayloads creationPayloads,
       PayInProperties properties) {
     return new JpaCreationStore(
         payInEntityManager,
         transactions,
         assetRegistry,
         clock,
-        new JsonCreationPayloads(json),
+        creationPayloads,
         properties.allocationAttempts(),
         properties.allocationLease());
   }

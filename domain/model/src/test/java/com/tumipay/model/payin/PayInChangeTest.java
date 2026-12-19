@@ -113,7 +113,9 @@ class PayInChangeTest {
                 Optional.of(PayInFixture.additionalTransfer().facts().identity()),
                 Optional.empty(),
                 original.sequence(),
-                original.changedAt()));
+                original.changedAt()),
+            Optional.empty(),
+            Optional.empty());
     assertThatThrownBy(
             () -> new PayInChange(Optional.of(original), replaced, List.of(), Optional.empty()))
         .isInstanceOf(DomainRuleViolation.class);
@@ -149,7 +151,9 @@ class PayInChangeTest {
                 snapshot.candidate(),
                 Optional.empty(),
                 snapshot.sequence(),
-                snapshot.changedAt()));
+                snapshot.changedAt()),
+            Optional.empty(),
+            Optional.empty());
 
     assertThatThrownBy(
             () ->
@@ -257,7 +261,9 @@ class PayInChangeTest {
                 original.candidate(),
                 Optional.empty(),
                 original.sequence() + 1,
-                original.changedAt()));
+                original.changedAt()),
+            Optional.empty(),
+            Optional.empty());
     reasons.clear();
     assertThat(held.holdReasons()).isEqualTo(Set.of(HoldReason.MULTIPLE_TRANSFERS));
     assertThatThrownBy(() -> held.holdReasons().clear())
@@ -273,7 +279,9 @@ class PayInChangeTest {
                 Optional.empty(),
                 Optional.empty(),
                 held.sequence() + 1,
-                original.changedAt()));
+                original.changedAt()),
+            Optional.empty(),
+            Optional.empty());
     PayInTransition transition =
         new PayInTransition(
             released.sequence(),

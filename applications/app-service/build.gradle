@@ -1,6 +1,7 @@
 apply plugin: 'org.springframework.boot'
 
 dependencies {
+	testImplementation 'com.fasterxml.jackson.core:jackson-databind'
     implementation project(':merchant-notification')
     implementation project(':custody-simulator')
     implementation project(':jpa-repository')
@@ -12,7 +13,6 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
     implementation 'com.fasterxml.jackson.core:jackson-databind'
     testImplementation 'com.tngtech.archunit:archunit:1.4.1'
-    testImplementation 'com.fasterxml.jackson.core:jackson-databind'
 }
 
 jar {

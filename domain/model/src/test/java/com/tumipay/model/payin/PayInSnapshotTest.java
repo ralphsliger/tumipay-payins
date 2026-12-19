@@ -341,7 +341,9 @@ class PayInSnapshotTest {
                 original.candidate(),
                 original.settlement(),
                 Long.MAX_VALUE,
-                original.changedAt()));
+                original.changedAt()),
+            Optional.empty(),
+            Optional.empty());
     OnChainTransfer transfer = OnChainTransferFixture.transfer(12);
     assertThatThrownBy(
             () ->

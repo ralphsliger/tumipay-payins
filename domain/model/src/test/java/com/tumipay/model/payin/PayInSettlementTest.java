@@ -320,7 +320,8 @@ class PayInSettlementTest {
     PayInSnapshot snapshot = PayInFixture.settled().snapshot();
     JournalEntry original = JournalEntryFixture.settlement();
 
-    assertThatThrownBy(() -> PayIn.restore(snapshot)).isInstanceOf(LedgerInvariantViolation.class);
+    assertThatThrownBy(() -> PayIn.restore(snapshot, Optional.empty(), Optional.empty()))
+        .isInstanceOf(LedgerInvariantViolation.class);
     assertThat(PayIn.restore(snapshot, Optional.of(original), Optional.empty()).snapshot())
         .isEqualTo(snapshot);
     JournalEntry reversal =

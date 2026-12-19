@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.annotation.JsonNaming;
 import com.tumipay.api.shared.Envelope;
 import com.tumipay.model.creation.CreationProblem;
 import com.tumipay.model.custodyevent.CustodyReceipt;
+import com.tumipay.model.custodyevent.ReceivedCustodyEvent;
 import com.tumipay.usecase.ingestcustodyevent.IngestCustodyEventUseCase;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolation;
@@ -26,7 +27,6 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/custody/events")
 public final class CustodyEventController {
 
-  private static final int MAXIMUM_BODY_BYTES = 32768;
   private static final PropertyNamingStrategies.SnakeCaseStrategy SNAKE_CASE =
       new PropertyNamingStrategies.SnakeCaseStrategy();
 
@@ -73,12 +73,12 @@ public final class CustodyEventController {
   }
 
   private static byte[] boundedBody(HttpServletRequest request) throws IOException {
-    if (request.getContentLengthLong() > MAXIMUM_BODY_BYTES) {
+    if (request.getContentLengthLong() > ReceivedCustodyEvent.MAX_BODY_BYTES) {
       throw new CustodyEventTooLarge();
     }
     try (InputStream input = request.getInputStream()) {
-      byte[] body = input.readNBytes(MAXIMUM_BODY_BYTES + 1);
-      if (body.length > MAXIMUM_BODY_BYTES) {
+      byte[] body = input.readNBytes(ReceivedCustodyEvent.MAX_BODY_BYTES + 1);
+      if (body.length > ReceivedCustodyEvent.MAX_BODY_BYTES) {
         throw new CustodyEventTooLarge();
       }
       return body;

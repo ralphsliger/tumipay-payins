@@ -29,7 +29,7 @@ class ArchitectureBoundaryTest {
         .contains(
             "com.tumipay.MainApplication",
             "com.tumipay.api.contract.OpenApiController",
-            "com.tumipay.jpa.registry.entity.AssetNetworkEntity");
+            "com.tumipay.jpa.registry.JpaAssetRegistry");
   }
 
   @Test

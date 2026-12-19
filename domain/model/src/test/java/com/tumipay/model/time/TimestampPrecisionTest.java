@@ -76,7 +76,9 @@ class TimestampPrecisionTest {
                 snapshot.candidate(),
                 snapshot.settlement(),
                 snapshot.sequence(),
-                snapshot.changedAt().plusNanos(999)));
+                snapshot.changedAt().plusNanos(999)),
+            Optional.empty(),
+            Optional.empty());
     JournalEntry template = JournalEntryFixture.settlement();
     JournalEntry journal =
         JournalEntry.settlement(

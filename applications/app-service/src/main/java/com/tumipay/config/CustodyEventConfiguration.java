@@ -1,7 +1,7 @@
 package com.tumipay.config;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tumipay.api.custodyevent.CustodySignatureVerifier;
+import com.tumipay.jpa.creation.CreationPayloads;
 import com.tumipay.jpa.custodyevent.JpaCustodyEventRepository;
 import com.tumipay.jpa.custodyevent.JpaCustodyEventWork;
 import com.tumipay.jpa.registry.JpaAssetRegistry;
@@ -42,7 +42,7 @@ public class CustodyEventConfiguration {
       PlatformTransactionManager transactions,
       JpaAssetRegistry assetRegistry,
       Clock clock,
-      ObjectMapper json,
+      CreationPayloads creationPayloads,
       CustodyEventProperties properties) {
     return new ProcessCustodyEventsUseCase(
         new JpaCustodyEventWork(
@@ -50,7 +50,7 @@ public class CustodyEventConfiguration {
             transactions,
             assetRegistry,
             clock,
-            new JsonCreationPayloads(json),
+            creationPayloads,
             properties.attempts(),
             properties.lease()),
         clock,

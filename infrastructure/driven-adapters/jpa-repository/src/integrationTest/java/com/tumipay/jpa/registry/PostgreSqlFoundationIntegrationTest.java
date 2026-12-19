@@ -3,8 +3,7 @@ package com.tumipay.jpa.registry;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.tumipay.jpa.registry.entity.AssetNetworkEntity;
-import com.tumipay.jpa.registry.repository.AssetNetworkJpaRepository;
+import com.tumipay.model.asset.SupportedAsset;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import jakarta.persistence.EntityManager;
@@ -22,7 +21,6 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.springframework.data.jpa.repository.support.JpaRepositoryFactory;
 import org.springframework.orm.jpa.JpaTransactionManager;
 import org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean;
 import org.springframework.orm.jpa.SharedEntityManagerCreator;
@@ -48,7 +46,7 @@ class PostgreSqlFoundationIntegrationTest {
   private static EntityManagerFactory entityManagerFactory;
   private static Flyway flyway;
   private static TransactionTemplate transaction;
-  private static AssetNetworkJpaRepository repository;
+  private static JpaAssetRegistry registry;
 
   @BeforeAll
   static void migrateAndWireOnlyPersistenceInfrastructure() throws SQLException {
@@ -77,8 +75,7 @@ class PostgreSqlFoundationIntegrationTest {
     transaction = new TransactionTemplate(new JpaTransactionManager(entityManagerFactory));
     EntityManager entityManager =
         SharedEntityManagerCreator.createSharedEntityManager(entityManagerFactory);
-    repository =
-        new JpaRepositoryFactory(entityManager).getRepository(AssetNetworkJpaRepository.class);
+    registry = new JpaAssetRegistry(entityManager);
   }
 
   @AfterAll
@@ -104,21 +101,17 @@ class PostgreSqlFoundationIntegrationTest {
   }
 
   @Test
-  void shouldReadTheRegisteredDeploymentWithExactUint256PrecisionThroughJpa() {
-    AssetNetworkEntity deployment =
-        transaction.execute(
-            status ->
-                repository
-                    .findByNetworkCodeAndAssetCodeAndActiveTrue("ETHEREUM", "USDC")
-                    .orElseThrow());
+  void shouldReadTheRegisteredDeploymentWithExactUint256PrecisionAsTheRuntimeRole() {
+    SupportedAsset asset =
+        transaction.execute(status -> registry.findEnabled("USDC", "ETHEREUM").orElseThrow());
 
-    assertThat(deployment).isNotNull();
-    assertThat(deployment.getDecimals()).isEqualTo(6);
-    assertThat(deployment.getDeploymentVersion()).isEqualTo(1);
-    assertThat(deployment.getMaxAmount())
+    assertThat(asset.deployment().decimals()).isEqualTo(6);
+    assertThat(asset.deployment().deploymentVersion()).isEqualTo(1);
+    assertThat(asset.deployment().maximumAmount().value())
         .isEqualTo(BigInteger.TWO.pow(256).subtract(BigInteger.ONE));
-    assertThat(deployment.getTokenIdentifier())
+    assertThat(asset.deployment().tokenIdentifier())
         .isEqualTo("0x0000000000000000000000000000000000000001");
+    assertThat(asset.confirmationPolicy().requiredConfirmations()).isEqualTo(12);
   }
 
   @Test
