@@ -25,6 +25,11 @@ Merchant destinations SHALL be exact operator-allowlisted HTTPS hosts on port 44
 #### Scenario: SSRF or redirect attempt
 - **WHEN** a URL targets loopback/private/link-local/metadata/mapped IPv6, resolves nonpublic, redirects or is absent from the exact allowlist
 - **THEN** reject registration or dispatch safely without making an unsafe request and record no secret-bearing error.
+### Requirement: Response bodies are never decoded
+The sender SHALL NOT request or decode compressed responses, so an invalid or unsupported response Content-Encoding cannot leak a pooled connection.
+#### Scenario: Merchant answers with an unsupported content encoding
+- **WHEN** an allowlisted merchant answers more deliveries than the connection pool size with an invalid Content-Encoding
+- **THEN** each delivery completes with its status classification and no later delivery waits for a leaked connection.
 ### Requirement: Delivery never changes committed accounting
 Notification delivery SHALL run outside business transactions and its success, failure, exhaustion or redrive SHALL NOT modify pay-in state, history, transfers, journal entries or postings.
 #### Scenario: Merchant unavailable after settlement
