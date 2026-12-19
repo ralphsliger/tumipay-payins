@@ -54,7 +54,6 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
           path: |
-            applications/app-service/build/test-results/**/*.xml
-            infrastructure/**/build/test-results/**/*.xml
+            **/build/test-results/**/*.xml
             **/build/reports/checkstyle/*.xml
             build/reports/jacoco/jacocoMergedReport/
