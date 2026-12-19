@@ -15,6 +15,7 @@ import com.tumipay.model.payin.PayInState;
 import com.tumipay.model.payin.gateways.CustodyProvider;
 import com.tumipay.model.transfer.ChainAddress;
 import com.tumipay.persistence.fixture.PostgreSqlCreationFixture;
+import com.tumipay.persistence.fixture.PostgreSqlIntegrationTest;
 import com.tumipay.usecase.creation.AllocateDepositAddressUseCase;
 import java.sql.SQLException;
 import java.time.Duration;
@@ -32,6 +33,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+@PostgreSqlIntegrationTest
 class PayInCreationIntegrationTest {
 
   private static final UUID ORDER = new UUID(0, 1);

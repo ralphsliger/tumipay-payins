@@ -49,7 +49,7 @@
 ## 10. Structure and developer experience — dependent on 9
 - [x] 10.1 Mitigate the reachable outbound HTTP client advisory and record the reviewed dependency findings.
 - [ ] 10.2 Rename the persistence adapter module and organize its packages by responsibility.
-- [ ] 10.3 Move integration tests into src/test, selected by a JUnit tag, keeping integrationTest and merged coverage.
+- [x] 10.3 Move integration tests into src/test, selected by a JUnit tag, keeping integrationTest and merged coverage.
 - [ ] 10.4 Adopt the scaffold Lombok mode for dependency-only constructors.
 - [ ] 10.5 Thin the custody controller with a scoped RequestBodyAdvice and centralize JSON naming, preserving every status and error code.
 - [ ] 10.6 Organize the REST entry point, use cases, application and remaining adapters by responsibility with intention-revealing names.

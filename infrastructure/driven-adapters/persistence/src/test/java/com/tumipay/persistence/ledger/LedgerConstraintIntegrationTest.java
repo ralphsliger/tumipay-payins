@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.tumipay.persistence.fixture.PostgreSqlCreationFixture;
+import com.tumipay.persistence.fixture.PostgreSqlIntegrationTest;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -16,6 +17,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+@PostgreSqlIntegrationTest
 class LedgerConstraintIntegrationTest {
 
   private static final UUID ORDER = UUID.fromString("66666666-6666-4666-8666-666666666666");

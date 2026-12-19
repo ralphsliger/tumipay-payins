@@ -13,6 +13,7 @@ import com.tumipay.model.payin.query.PayInDetails;
 import com.tumipay.model.payin.query.TransferPage;
 import com.tumipay.model.transfer.ChainAddress;
 import com.tumipay.persistence.fixture.PostgreSqlCreationFixture;
+import com.tumipay.persistence.fixture.PostgreSqlIntegrationTest;
 import com.tumipay.usecase.creation.AllocateDepositAddressUseCase;
 import com.tumipay.usecase.creation.RecoverPayInCreationUseCase;
 import java.sql.SQLException;
@@ -28,6 +29,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+@PostgreSqlIntegrationTest
 class PayInQueryIntegrationTest {
 
   private static final UUID ORDER = new UUID(0, 1);

@@ -10,6 +10,7 @@ import com.tumipay.model.money.MinorUnits;
 import com.tumipay.model.transfer.ChainAddress;
 import com.tumipay.model.transfer.TransferIdentity;
 import com.tumipay.persistence.fixture.PostgreSqlCreationFixture;
+import com.tumipay.persistence.fixture.PostgreSqlIntegrationTest;
 import com.tumipay.persistence.ledger.JpaJournalQuery;
 import com.tumipay.persistence.registry.JpaMerchantDirectory;
 import com.tumipay.usecase.ingestcustodyevent.IngestCustodyEventUseCase;
@@ -28,6 +29,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+@PostgreSqlIntegrationTest
 class MerchantBalanceIntegrationTest {
 
   private static final UUID OTHER_MERCHANT =

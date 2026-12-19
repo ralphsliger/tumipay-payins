@@ -2,33 +2,27 @@ dependencies {
     implementation project(':model')
     implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
     runtimeOnly 'org.postgresql:postgresql'
+    testImplementation project(':usecase')
+    testImplementation 'org.testcontainers:junit-jupiter'
+    testImplementation 'org.testcontainers:postgresql'
+    testImplementation 'org.flywaydb:flyway-core'
+    testRuntimeOnly 'org.flywaydb:flyway-database-postgresql'
 }
 
-sourceSets {
-    integrationTest {
-        compileClasspath += sourceSets.main.output
-        runtimeClasspath += sourceSets.main.output
+tasks.named('test', Test) {
+    useJUnitPlatform {
+        excludeTags 'integration'
     }
-}
-
-configurations {
-    integrationTestImplementation.extendsFrom implementation, testImplementation
-    integrationTestRuntimeOnly.extendsFrom runtimeOnly, testRuntimeOnly
-}
-
-dependencies {
-    integrationTestImplementation 'org.testcontainers:junit-jupiter'
-    integrationTestImplementation 'org.testcontainers:postgresql'
-    integrationTestImplementation project(':usecase')
-    integrationTestImplementation 'org.flywaydb:flyway-core'
-    integrationTestRuntimeOnly 'org.flywaydb:flyway-database-postgresql'
 }
 
 tasks.register('integrationTest', Test) {
     description = 'Runs real PostgreSQL migration, mapping and privilege tests.'
     group = 'verification'
-    testClassesDirs = sourceSets.integrationTest.output.classesDirs
-    classpath = sourceSets.integrationTest.runtimeClasspath
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform {
+        includeTags 'integration'
+    }
     shouldRunAfter tasks.named('test')
 }
 

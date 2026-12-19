@@ -9,6 +9,7 @@ import com.tumipay.model.money.MinorUnits;
 import com.tumipay.model.transfer.ChainAddress;
 import com.tumipay.model.transfer.TransferIdentity;
 import com.tumipay.persistence.fixture.PostgreSqlCreationFixture;
+import com.tumipay.persistence.fixture.PostgreSqlIntegrationTest;
 import com.tumipay.usecase.ingestcustodyevent.IngestCustodyEventUseCase;
 import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
@@ -21,6 +22,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+@PostgreSqlIntegrationTest
 class NotificationDeliveryConstraintIntegrationTest {
 
   private static final UUID ORDER = new UUID(0, 201);

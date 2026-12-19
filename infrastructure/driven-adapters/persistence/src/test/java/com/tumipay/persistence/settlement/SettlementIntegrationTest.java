@@ -11,6 +11,7 @@ import com.tumipay.model.payin.query.PayInDetails;
 import com.tumipay.model.transfer.ChainAddress;
 import com.tumipay.model.transfer.TransferIdentity;
 import com.tumipay.persistence.fixture.PostgreSqlCreationFixture;
+import com.tumipay.persistence.fixture.PostgreSqlIntegrationTest;
 import com.tumipay.usecase.ingestcustodyevent.IngestCustodyEventUseCase;
 import com.tumipay.usecase.processcustodyevents.ProcessCustodyEventsUseCase;
 import java.nio.charset.StandardCharsets;
@@ -32,6 +33,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+@PostgreSqlIntegrationTest
 class SettlementIntegrationTest {
 
   private static final UUID ORDER = new UUID(0, 101);
