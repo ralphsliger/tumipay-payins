@@ -24,11 +24,11 @@
 - [x] 5.2 Implement safe leased inbox claims, transfer dedup/fact folding/out-of-order updates and terminal reorg tombstones. Commits af089c4, f3f2bac, ab3c3db.
 - [x] 5.3 Implement unknown-address reconciliation, anomalous amounts/multiple/late/conflicting observations and deterministic expiration races; execute T06,T07,T09–T12,T15–T19,T23, the confirmation part of T08 and extra scenarios and record verification evidence (P05). Settlement parts of T08 and T13/T14 belong to Phase 6. Commits f3f2bac, d6e2ca4; uncached full gate at d6e2ca4: 507 tests including 43 PostgreSQL, 0 failures. STOP for owner review before Phase 6.
 ## 6. Financial settlement — dependent on 5
-- [ ] 6.0 Resolve Phase 5 financial-safety prerequisites: immutable agreed deployment bound to orders, normalized conflict claims, unresolved-receipt settlement barrier under the shared guards.
-- [ ] 6.1 Implement DB-enforced append-only two-legged journals, constrained posting path, typed/asset/merchant/inverse and unique financial checks.
-- [ ] 6.2 Atomically persist eligible settlement/reversal with order/transfer/event/history/outbox under the common order lock.
-- [ ] 6.3 Implement exact ledger-derived per-asset balance including mixed-denomination rescaling.
-- [ ] 6.4 Execute direct SQL/runtime-role integrity, rollback and independent-connection T20–T24,T27/concurrent reversal tests; synchronize verification evidence (P06).
+- [x] 6.0 Resolve Phase 5 financial-safety prerequisites: immutable agreed deployment bound to orders, normalized conflict claims, unresolved-receipt settlement barrier under the shared guards.
+- [x] 6.1 Implement DB-enforced append-only two-legged journals, constrained posting path, typed/asset/merchant/inverse and unique financial checks.
+- [x] 6.2 Atomically persist eligible settlement/reversal with order/transfer/event/history/outbox under the common order lock.
+- [x] 6.3 Implement exact ledger-derived per-asset balance including mixed-denomination rescaling.
+- [x] 6.4 Execute direct SQL/runtime-role integrity, rollback and independent-connection T20–T24,T27/concurrent reversal tests; synchronize verification evidence (P06).
 ## 7. Merchant outbox — dependent on 6
 - [ ] 7.1 Implement immutable notification payload/sequence/key references and bounded fenced multi-instance claiming.
 - [ ] 7.2 Implement exact-byte HMAC sender with concrete rebinding-safe egress, HTTPS allowlist, no redirects and finite HTTP timeouts.
