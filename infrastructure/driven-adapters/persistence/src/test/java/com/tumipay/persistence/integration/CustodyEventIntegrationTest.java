@@ -58,8 +58,8 @@ class CustodyEventIntegrationTest {
   private static final String SOURCE = "0x" + "1".repeat(40);
   private static PostgreSqlCreationFixture database;
 
-  private IngestCustodyEventUseCase ingestion;
-  private ProcessCustodyEventsUseCase processing;
+  private IngestCustodyEventUseCase ingestCustodyEventUseCase;
+  private ProcessCustodyEventsUseCase processCustodyEventsUseCase;
 
   @BeforeAll
   static void openDatabase() throws SQLException {
@@ -76,10 +76,10 @@ class CustodyEventIntegrationTest {
   @BeforeEach
   void resetDatabase() throws SQLException {
     database.reset();
-    ingestion =
+    ingestCustodyEventUseCase =
         new IngestCustodyEventUseCase(
             database.custodyEvents(), database.assets, database.clock, "SIMULATED_CUSTODY");
-    processing =
+    processCustodyEventsUseCase =
         new ProcessCustodyEventsUseCase(
             database.eventWork(8), database.clock, 20, 8, UUID::randomUUID);
   }
@@ -241,7 +241,7 @@ class CustodyEventIntegrationTest {
             OCCURRED_AT.plusSeconds(5),
             LATER);
 
-    ingestion.ingest(claimed, "claimed bytes".getBytes(StandardCharsets.UTF_8));
+    ingestCustodyEventUseCase.ingest(claimed, "claimed bytes".getBytes(StandardCharsets.UTF_8));
     ingest(event("confirmed", CustodyEventType.CONFIRMATIONS_UPDATED, 12, LATER));
     processDue();
 
@@ -268,9 +268,11 @@ class CustodyEventIntegrationTest {
     processDue();
 
     CustodyReceipt conflict =
-        ingestion.ingest(detection, "changed bytes".getBytes(StandardCharsets.UTF_8));
+        ingestCustodyEventUseCase.ingest(
+            detection, "changed bytes".getBytes(StandardCharsets.UTF_8));
     CustodyReceipt repeated =
-        ingestion.ingest(detection, "changed bytes".getBytes(StandardCharsets.UTF_8));
+        ingestCustodyEventUseCase.ingest(
+            detection, "changed bytes".getBytes(StandardCharsets.UTF_8));
     processDue();
 
     assertThat(conflict.outcome()).isEqualTo(CustodyReceipt.Outcome.CONFLICT);
@@ -288,14 +290,14 @@ class CustodyEventIntegrationTest {
     database.createAllocatedOrder(ORDER);
     CustodyEvent detection = event("detected", CustodyEventType.TRANSFER_DETECTED, 3, FIRST_SEEN);
     CustodyReceipt original = ingest(detection);
-    ingestion.ingest(detection, "changed bytes".getBytes(StandardCharsets.UTF_8));
+    ingestCustodyEventUseCase.ingest(detection, "changed bytes".getBytes(StandardCharsets.UTF_8));
     processDue();
     String processed =
         database.text(
             "SELECT status || '|' || attempts FROM custody_event WHERE id = ?",
             original.receiptId());
 
-    ingestion.ingest(detection, "changed bytes".getBytes(StandardCharsets.UTF_8));
+    ingestCustodyEventUseCase.ingest(detection, "changed bytes".getBytes(StandardCharsets.UTF_8));
 
     assertThat(processed).startsWith("PROCESSED|");
     assertThat(
@@ -313,7 +315,7 @@ class CustodyEventIntegrationTest {
     ingest(event("confirmed", CustodyEventType.CONFIRMATIONS_UPDATED, 12, LATER));
     processDue();
 
-    ingestion.ingest(detection, "changed bytes".getBytes(StandardCharsets.UTF_8));
+    ingestCustodyEventUseCase.ingest(detection, "changed bytes".getBytes(StandardCharsets.UTF_8));
     processDue();
 
     PayInDetails details = database.queries.detail(ORDER);
@@ -554,9 +556,9 @@ class CustodyEventIntegrationTest {
     database.clock.advance(Duration.ofSeconds(31));
     EventLease current = work.claimDue(1).getFirst();
 
-    work.fold(stale, fold -> processing.decide(fold));
+    work.fold(stale, fold -> processCustodyEventsUseCase.decide(fold));
     PayInState afterStale = database.queries.detail(ORDER).order().state();
-    work.fold(current, fold -> processing.decide(fold));
+    work.fold(current, fold -> processCustodyEventsUseCase.decide(fold));
 
     assertThat(current.attempts()).isEqualTo(2);
     assertThat(afterStale).isEqualTo(PayInState.AWAITING_PAYMENT);
@@ -605,14 +607,14 @@ class CustodyEventIntegrationTest {
 
   private void processDue() {
     database.clock.advance(Duration.ofMillis(1));
-    processing.processDue();
+    processCustodyEventsUseCase.processDue();
   }
 
   private CustodyReceipt ingest(CustodyEvent event) {
     if (database.clock.instant().isBefore(event.eventAt())) {
       database.clock.set(event.eventAt());
     }
-    return ingestion.ingest(event, bodyOf(event));
+    return ingestCustodyEventUseCase.ingest(event, bodyOf(event));
   }
 
   private static byte[] bodyOf(CustodyEvent event) {

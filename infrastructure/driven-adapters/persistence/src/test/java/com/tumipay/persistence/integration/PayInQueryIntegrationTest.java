@@ -14,8 +14,7 @@ import com.tumipay.model.payin.query.TransferPage;
 import com.tumipay.model.transfer.ChainAddress;
 import com.tumipay.persistence.fixture.PostgreSqlCreationFixture;
 import com.tumipay.persistence.fixture.PostgreSqlIntegrationTest;
-import com.tumipay.usecase.creation.AllocateDepositAddressUseCase;
-import com.tumipay.usecase.creation.RecoverPayInCreationUseCase;
+import com.tumipay.usecase.expireunpaidpayins.ExpireUnpaidPayInsUseCase;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
@@ -128,14 +127,11 @@ class PayInQueryIntegrationTest {
 
   @Test
   void boundedExpiryRecordsHistoryAndNotificationIntentWithoutAccounting() throws SQLException {
-    RecoverPayInCreationUseCase recovery =
-        new RecoverPayInCreationUseCase(
-            database.store,
-            new AllocateDepositAddressUseCase(database.store, provider(), database.clock),
-            database.clock);
+    ExpireUnpaidPayInsUseCase expireUnpaidPayInsUseCase =
+        new ExpireUnpaidPayInsUseCase(database.store, database.clock);
     database.clock.advance(Duration.ofMinutes(31));
 
-    recovery.expireUnpaid(1);
+    expireUnpaidPayInsUseCase.execute(1);
 
     assertThat(database.queries.detail(ORDER).order().state()).isEqualTo(PayInState.EXPIRED);
     assertThat(database.queries.detail(OTHER_ORDER).order().state())

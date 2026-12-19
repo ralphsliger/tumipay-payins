@@ -44,7 +44,7 @@ class SettlementIntegrationTest {
   private static final Instant LATEST = OCCURRED_AT.plusSeconds(120);
   private static final String AMOUNT = "100000000";
   private static PostgreSqlCreationFixture database;
-  private IngestCustodyEventUseCase ingestion;
+  private IngestCustodyEventUseCase ingestCustodyEventUseCase;
 
   @BeforeAll
   static void openDatabase() throws SQLException {
@@ -61,7 +61,7 @@ class SettlementIntegrationTest {
   @BeforeEach
   void resetDatabase() throws SQLException {
     database.reset();
-    ingestion =
+    ingestCustodyEventUseCase =
         new IngestCustodyEventUseCase(
             database.custodyEvents(), database.assets, database.clock, "SIMULATED_CUSTODY");
   }
@@ -203,7 +203,8 @@ class SettlementIntegrationTest {
     ingest(confirmation);
     processDue(worker(20));
 
-    ingestion.ingest(claimingDestinationOf(confirmation, claimed), body("changed bytes"));
+    ingestCustodyEventUseCase.ingest(
+        claimingDestinationOf(confirmation, claimed), body("changed bytes"));
     processDue(worker(20));
 
     PayInDetails details = database.queries.detail(ORDER);
@@ -229,7 +230,8 @@ class SettlementIntegrationTest {
         event(ORDER, "detected", CustodyEventType.TRANSFER_DETECTED, 3, FIRST_SEEN);
     ingest(detection);
     processDue(worker(20));
-    ingestion.ingest(claimingDestinationOf(detection, claimed), body("changed bytes"));
+    ingestCustodyEventUseCase.ingest(
+        claimingDestinationOf(detection, claimed), body("changed bytes"));
     processDue(worker(20));
     long creditsAfterConflict = journalCount();
 
@@ -354,7 +356,7 @@ class SettlementIntegrationTest {
       race(
           () -> worker(20).processDue(),
           () ->
-              ingestion
+              ingestCustodyEventUseCase
                   .ingest(
                       event(order, "reorged", CustodyEventType.TRANSFER_REORGED, 12, LATEST),
                       raceBody)
@@ -383,7 +385,7 @@ class SettlementIntegrationTest {
       race(
           () -> worker(20).processDue(),
           () ->
-              ingestion
+              ingestCustodyEventUseCase
                   .ingest(
                       event(order, "deeper", CustodyEventType.CONFIRMATIONS_UPDATED, 20, LATEST),
                       raceBody)
@@ -450,16 +452,17 @@ class SettlementIntegrationTest {
         database.eventWork(8), database.clock, batchSize, 8, UUID::randomUUID);
   }
 
-  private static void processDue(ProcessCustodyEventsUseCase worker) {
+  private static void processDue(ProcessCustodyEventsUseCase processCustodyEventsUseCase) {
     database.clock.advance(Duration.ofMillis(1));
-    worker.processDue();
+    processCustodyEventsUseCase.processDue();
   }
 
   private void ingest(CustodyEvent event) {
     if (database.clock.instant().isBefore(event.eventAt())) {
       database.clock.set(event.eventAt());
     }
-    ingestion.ingest(event, body(event.eventId() + "|" + event.destination().value()));
+    ingestCustodyEventUseCase.ingest(
+        event, body(event.eventId() + "|" + event.destination().value()));
   }
 
   private static CustodyEvent claimingDestinationOf(CustodyEvent original, UUID claimedOrder) {

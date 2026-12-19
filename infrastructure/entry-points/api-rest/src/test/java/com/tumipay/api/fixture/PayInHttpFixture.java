@@ -15,7 +15,7 @@ import com.tumipay.model.transfer.ChainAddress;
 import com.tumipay.model.transfer.OnChainTransfer;
 import com.tumipay.model.transfer.TransferFacts;
 import com.tumipay.model.transfer.TransferIdentity;
-import com.tumipay.usecase.creation.CreationFingerprint;
+import com.tumipay.usecase.createpayin.CreationFingerprint;
 import java.net.URI;
 import java.time.Clock;
 import java.time.Instant;

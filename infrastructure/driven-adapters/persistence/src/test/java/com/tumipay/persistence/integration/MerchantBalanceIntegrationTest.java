@@ -36,9 +36,9 @@ class MerchantBalanceIntegrationTest {
       UUID.fromString("33333333-3333-4333-8333-333333333333");
   private static final Instant OCCURRED_AT = PostgreSqlCreationFixture.START.plusSeconds(60);
   private static PostgreSqlCreationFixture database;
-  private IngestCustodyEventUseCase ingestion;
-  private ProcessCustodyEventsUseCase processing;
-  private QueryMerchantBalanceUseCase balances;
+  private IngestCustodyEventUseCase ingestCustodyEventUseCase;
+  private ProcessCustodyEventsUseCase processCustodyEventsUseCase;
+  private QueryMerchantBalanceUseCase queryMerchantBalanceUseCase;
 
   @BeforeAll
   static void openDatabase() throws SQLException {
@@ -66,13 +66,13 @@ class MerchantBalanceIntegrationTest {
   @BeforeEach
   void resetDatabase() throws SQLException {
     database.reset();
-    ingestion =
+    ingestCustodyEventUseCase =
         new IngestCustodyEventUseCase(
             database.custodyEvents(), database.assets, database.clock, "SIMULATED_CUSTODY");
-    processing =
+    processCustodyEventsUseCase =
         new ProcessCustodyEventsUseCase(
             database.eventWork(8), database.clock, 20, 8, UUID::randomUUID);
-    balances =
+    queryMerchantBalanceUseCase =
         new QueryMerchantBalanceUseCase(
             new JpaMerchantDirectory(database.entityManager),
             database.assets,
@@ -84,7 +84,8 @@ class MerchantBalanceIntegrationTest {
     settle(new UUID(5, 1), PostgreSqlCreationFixture.MERCHANT_ID);
     settle(new UUID(5, 2), PostgreSqlCreationFixture.MERCHANT_ID);
 
-    MerchantBalance balance = balances.balance(PostgreSqlCreationFixture.MERCHANT_ID, "USDC");
+    MerchantBalance balance =
+        queryMerchantBalanceUseCase.balance(PostgreSqlCreationFixture.MERCHANT_ID, "USDC");
 
     assertThat(balance.units()).isEqualTo(new BigInteger("200000000000000000000"));
     assertThat(balance.decimals()).isEqualTo(18);
@@ -96,12 +97,22 @@ class MerchantBalanceIntegrationTest {
     settle(new UUID(5, 4), OTHER_MERCHANT);
     settle(new UUID(5, 5), OTHER_MERCHANT);
 
-    assertThat(balances.balance(PostgreSqlCreationFixture.MERCHANT_ID, "USDC").units())
+    assertThat(
+            queryMerchantBalanceUseCase
+                .balance(PostgreSqlCreationFixture.MERCHANT_ID, "USDC")
+                .units())
         .isEqualTo(new BigInteger("100000000000000000000"));
-    assertThat(balances.balance(OTHER_MERCHANT, "USDC").units())
+    assertThat(queryMerchantBalanceUseCase.balance(OTHER_MERCHANT, "USDC").units())
         .isEqualTo(new BigInteger("200000000000000000000"));
-    assertThat(balances.balance(PostgreSqlCreationFixture.MERCHANT_ID, "USDT").units()).isZero();
-    assertThat(balances.balance(PostgreSqlCreationFixture.MERCHANT_ID, "USDT").decimals())
+    assertThat(
+            queryMerchantBalanceUseCase
+                .balance(PostgreSqlCreationFixture.MERCHANT_ID, "USDT")
+                .units())
+        .isZero();
+    assertThat(
+            queryMerchantBalanceUseCase
+                .balance(PostgreSqlCreationFixture.MERCHANT_ID, "USDT")
+                .decimals())
         .isEqualTo(6);
   }
 
@@ -114,7 +125,8 @@ class MerchantBalanceIntegrationTest {
         "UPDATE asset_network SET active = TRUE WHERE asset_code = 'USDC' AND network_code = 'ETHEREUM' AND deployment_version = 2");
     settle(new UUID(5, 7), PostgreSqlCreationFixture.MERCHANT_ID);
 
-    MerchantBalance balance = balances.balance(PostgreSqlCreationFixture.MERCHANT_ID, "USDC");
+    MerchantBalance balance =
+        queryMerchantBalanceUseCase.balance(PostgreSqlCreationFixture.MERCHANT_ID, "USDC");
 
     assertThat(
             database.text(
@@ -134,7 +146,10 @@ class MerchantBalanceIntegrationTest {
 
     assertThat(database.count("SELECT count(*) FROM journal_entry WHERE kind = 'REVERSAL'"))
         .isEqualTo(1);
-    assertThat(balances.balance(PostgreSqlCreationFixture.MERCHANT_ID, "USDC").units())
+    assertThat(
+            queryMerchantBalanceUseCase
+                .balance(PostgreSqlCreationFixture.MERCHANT_ID, "USDC")
+                .units())
         .isEqualTo(new BigInteger("100000000000000000000"));
   }
 
@@ -179,8 +194,9 @@ class MerchantBalanceIntegrationTest {
             12,
             OCCURRED_AT,
             eventAt);
-    ingestion.ingest(event, (event.eventId() + "|" + type).getBytes(StandardCharsets.UTF_8));
+    ingestCustodyEventUseCase.ingest(
+        event, (event.eventId() + "|" + type).getBytes(StandardCharsets.UTF_8));
     database.clock.advance(Duration.ofMillis(1));
-    processing.processDue();
+    processCustodyEventsUseCase.processDue();
   }
 }

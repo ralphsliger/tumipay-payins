@@ -1,6 +1,6 @@
 package com.tumipay.config;
 
-import com.tumipay.custody.DeterministicCustodyProvider;
+import com.tumipay.custody.adapter.DeterministicCustodyProvider;
 import java.time.Duration;
 import java.util.Set;
 import org.springframework.boot.context.properties.ConfigurationProperties;

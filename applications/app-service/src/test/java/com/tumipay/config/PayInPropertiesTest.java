@@ -3,7 +3,7 @@ package com.tumipay.config;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
-import com.tumipay.custody.DeterministicCustodyProvider.Mode;
+import com.tumipay.custody.adapter.DeterministicCustodyProvider.Mode;
 import java.time.Duration;
 import java.util.HashSet;
 import java.util.Set;

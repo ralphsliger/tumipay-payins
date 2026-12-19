@@ -1,20 +1,23 @@
 package com.tumipay.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.tumipay.adapter.JsonCreationPayloads;
 import com.tumipay.api.response.CreationReplies;
 import com.tumipay.api.response.CreationReply;
-import com.tumipay.custody.DeterministicCustodyProvider;
-import com.tumipay.notification.ExactHttpsWebhookDestinations;
+import com.tumipay.custody.adapter.DeterministicCustodyProvider;
+import com.tumipay.notification.adapter.ExactHttpsWebhookDestinations;
 import com.tumipay.persistence.adapter.JpaAssetRegistry;
 import com.tumipay.persistence.adapter.JpaCreationStore;
 import com.tumipay.persistence.adapter.JpaMerchantDirectory;
 import com.tumipay.persistence.adapter.JpaPayInReadStore;
 import com.tumipay.persistence.payload.CreationPayloads;
 import com.tumipay.persistence.payload.StoredCreationReply;
-import com.tumipay.usecase.creation.AllocateDepositAddressUseCase;
-import com.tumipay.usecase.creation.CreatePayInUseCase;
-import com.tumipay.usecase.creation.RecoverPayInCreationUseCase;
-import com.tumipay.usecase.payin.QueryPayInUseCase;
+import com.tumipay.scheduler.CreationRecoveryJob;
+import com.tumipay.usecase.allocatedepositaddress.AllocateDepositAddressUseCase;
+import com.tumipay.usecase.createpayin.CreatePayInUseCase;
+import com.tumipay.usecase.expireunpaidpayins.ExpireUnpaidPayInsUseCase;
+import com.tumipay.usecase.querypayin.QueryPayInUseCase;
+import com.tumipay.usecase.recoverdepositallocations.RecoverDepositAllocationsUseCase;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import java.time.Clock;
@@ -74,7 +77,7 @@ public class PayInConfiguration {
       JpaCreationStore creationStore,
       JpaAssetRegistry assetRegistry,
       EntityManager payInEntityManager,
-      AllocateDepositAddressUseCase allocation,
+      AllocateDepositAddressUseCase allocateDepositAddressUseCase,
       Clock clock,
       PayInProperties properties) {
     return new CreatePayInUseCase(
@@ -82,7 +85,7 @@ public class PayInConfiguration {
         assetRegistry,
         new JpaMerchantDirectory(payInEntityManager),
         new ExactHttpsWebhookDestinations(properties.webhookAllowedHosts()),
-        allocation,
+        allocateDepositAddressUseCase,
         clock,
         UUID::randomUUID,
         properties.defaultExpirationMinutes());
@@ -105,11 +108,12 @@ public class PayInConfiguration {
   @Bean
   CreationRecoveryJob creationRecoveryJob(
       JpaCreationStore creationStore,
-      AllocateDepositAddressUseCase allocation,
+      AllocateDepositAddressUseCase allocateDepositAddressUseCase,
       Clock clock,
       PayInProperties properties) {
     return new CreationRecoveryJob(
-        new RecoverPayInCreationUseCase(creationStore, allocation, clock),
+        new RecoverDepositAllocationsUseCase(creationStore, allocateDepositAddressUseCase),
+        new ExpireUnpaidPayInsUseCase(creationStore, clock),
         properties.recoveryBatchSize());
   }
 

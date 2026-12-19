@@ -1,11 +1,12 @@
 package com.tumipay.config;
 
 import com.tumipay.model.notificationdelivery.RetryPolicy;
-import com.tumipay.notification.ExactHttpsWebhookDestinations;
-import com.tumipay.notification.PublicAddressResolver;
-import com.tumipay.notification.RestClientMerchantWebhookSender;
+import com.tumipay.notification.adapter.ExactHttpsWebhookDestinations;
+import com.tumipay.notification.adapter.RestClientMerchantWebhookSender;
+import com.tumipay.notification.security.PublicAddressResolver;
 import com.tumipay.persistence.adapter.JpaNotificationDeliveries;
 import com.tumipay.persistence.adapter.JpaOperationalBacklog;
+import com.tumipay.scheduler.NotificationDispatchJob;
 import com.tumipay.usecase.dispatchnotifications.DispatchNotificationsUseCase;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -60,8 +61,9 @@ public class NotificationConfiguration {
   }
 
   @Bean
-  NotificationDispatchJob notificationDispatchJob(DispatchNotificationsUseCase dispatch) {
-    return new NotificationDispatchJob(dispatch);
+  NotificationDispatchJob notificationDispatchJob(
+      DispatchNotificationsUseCase dispatchNotificationsUseCase) {
+    return new NotificationDispatchJob(dispatchNotificationsUseCase);
   }
 
   @Bean

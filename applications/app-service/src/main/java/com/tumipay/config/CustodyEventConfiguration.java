@@ -5,6 +5,7 @@ import com.tumipay.persistence.adapter.JpaAssetRegistry;
 import com.tumipay.persistence.adapter.JpaCustodyEventRepository;
 import com.tumipay.persistence.adapter.JpaCustodyEventWork;
 import com.tumipay.persistence.payload.CreationPayloads;
+import com.tumipay.scheduler.CustodyEventProcessingJob;
 import com.tumipay.usecase.ingestcustodyevent.IngestCustodyEventUseCase;
 import com.tumipay.usecase.processcustodyevents.ProcessCustodyEventsUseCase;
 import jakarta.persistence.EntityManager;
@@ -60,7 +61,8 @@ public class CustodyEventConfiguration {
   }
 
   @Bean
-  CustodyEventProcessingJob custodyEventProcessingJob(ProcessCustodyEventsUseCase processing) {
-    return new CustodyEventProcessingJob(processing);
+  CustodyEventProcessingJob custodyEventProcessingJob(
+      ProcessCustodyEventsUseCase processCustodyEventsUseCase) {
+    return new CustodyEventProcessingJob(processCustodyEventsUseCase);
   }
 }
