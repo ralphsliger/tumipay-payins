@@ -37,5 +37,14 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+  merchant-receiver:
+    profiles: ["simulation"]
+    build:
+      context: .
+      dockerfile: deployment/merchant-receiver/Dockerfile
+    environment:
+      MERCHANT_WEBHOOK_SECRET: ${TUMIPAY_MERCHANT_DEMO_WEBHOOK_SECRET:?Set TUMIPAY_MERCHANT_DEMO_WEBHOOK_SECRET}
+    ports:
+      - "127.0.0.1:${RECEIVER_PORT:-8090}:8090"
 volumes:
   postgres-data:

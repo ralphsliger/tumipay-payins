@@ -1,6 +1,9 @@
 **
 !deployment/
 !deployment/Dockerfile
+!deployment/merchant-receiver/
+!deployment/merchant-receiver/Dockerfile
+!deployment/merchant-receiver/MerchantReceiver.java
 !applications/
 !applications/app-service/
 !applications/app-service/build/
