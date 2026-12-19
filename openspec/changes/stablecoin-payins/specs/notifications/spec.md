@@ -31,7 +31,7 @@ Notification delivery SHALL run outside business transactions and its success, f
 - **WHEN** every delivery attempt for a settlement notification fails until exhaustion
 - **THEN** the settlement, its postings and the merchant balance stay exactly as committed.
 ### Requirement: Audited operational recovery
-Only an operator role SHALL move FAILED or EXHAUSTED notifications, and EXHAUSTED or QUARANTINED custody receipts, back to processing, through database functions that require a safe incident reference, write an immutable audit row and preserve identities and bytes. The runtime role SHALL be unable to do so.
+Only an operator role SHALL move FAILED or EXHAUSTED notifications back to processing, and only an operator SHALL redrive EXHAUSTED or QUARANTINED custody receipts outside the automatic wake-up of address-awaiting receipts on address attachment, through owner-only database functions that require a safe incident reference, write an immutable audit row and preserve identities and bytes. The runtime role SHALL be unable to execute them or to revive a stopped notification.
 #### Scenario: Redrive after a fixed merchant endpoint
 - **WHEN** an operator redrives an exhausted notification with an incident reference
 - **THEN** it is delivered again with the same notification ID, bytes and signature, later sequences of the order become eligible after it, and the audit records the previous attempts and token.
