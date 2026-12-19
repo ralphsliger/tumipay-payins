@@ -6,19 +6,14 @@ import com.tumipay.model.ledger.MerchantBalance;
 import com.tumipay.model.ledger.gateways.JournalQuery;
 import com.tumipay.model.merchant.gateways.MerchantDirectory;
 import java.util.UUID;
+import lombok.RequiredArgsConstructor;
 
+@RequiredArgsConstructor
 public final class QueryMerchantBalanceUseCase {
 
   private final MerchantDirectory merchants;
   private final AssetRegistry assets;
   private final JournalQuery journal;
-
-  public QueryMerchantBalanceUseCase(
-      MerchantDirectory merchants, AssetRegistry assets, JournalQuery journal) {
-    this.merchants = merchants;
-    this.assets = assets;
-    this.journal = journal;
-  }
 
   public MerchantBalance balance(UUID merchantId, String assetCode) {
     if (!merchants.exists(merchantId)) {

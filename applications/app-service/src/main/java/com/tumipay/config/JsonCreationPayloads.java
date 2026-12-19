@@ -8,16 +8,15 @@ import com.tumipay.model.payin.PayInTransition;
 import com.tumipay.persistence.payload.CreationPayloads;
 import com.tumipay.persistence.payload.StoredCreationReply;
 import java.util.UUID;
+import lombok.AccessLevel;
+import lombok.RequiredArgsConstructor;
 
+@RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 final class JsonCreationPayloads implements CreationPayloads {
 
   private static final int CREATED = 201;
   private static final int BAD_GATEWAY = 502;
   private final ObjectMapper json;
-
-  JsonCreationPayloads(ObjectMapper json) {
-    this.json = json;
-  }
 
   @Override
   public StoredCreationReply allocated(PayInSnapshot payIn) {

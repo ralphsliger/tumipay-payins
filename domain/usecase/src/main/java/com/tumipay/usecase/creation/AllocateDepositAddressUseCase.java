@@ -9,18 +9,14 @@ import com.tumipay.model.payin.gateways.CustodyProvider;
 import java.time.Clock;
 import java.util.Optional;
 import java.util.UUID;
+import lombok.RequiredArgsConstructor;
 
+@RequiredArgsConstructor
 public final class AllocateDepositAddressUseCase {
 
   private final CreationStore store;
   private final CustodyProvider provider;
   private final Clock clock;
-
-  public AllocateDepositAddressUseCase(CreationStore store, CustodyProvider provider, Clock clock) {
-    this.store = store;
-    this.provider = provider;
-    this.clock = clock;
-  }
 
   public CreationOutcome execute(UUID payInId) {
     return switch (store.claim(payInId)) {

@@ -7,14 +7,12 @@ import com.tumipay.model.payin.query.PayInDetails;
 import com.tumipay.model.payin.query.TransferPage;
 import java.util.Optional;
 import java.util.UUID;
+import lombok.RequiredArgsConstructor;
 
+@RequiredArgsConstructor
 public final class QueryPayInUseCase {
 
   private final PayInReadStore store;
-
-  public QueryPayInUseCase(PayInReadStore store) {
-    this.store = store;
-  }
 
   public PayInDetails detail(UUID payInId) {
     return store.detail(payInId);

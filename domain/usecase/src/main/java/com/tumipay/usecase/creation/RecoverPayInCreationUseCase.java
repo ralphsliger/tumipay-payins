@@ -3,19 +3,14 @@ package com.tumipay.usecase.creation;
 import com.tumipay.model.creation.gateways.CreationStore;
 import java.time.Clock;
 import java.util.UUID;
+import lombok.RequiredArgsConstructor;
 
+@RequiredArgsConstructor
 public final class RecoverPayInCreationUseCase {
 
   private final CreationStore store;
   private final AllocateDepositAddressUseCase allocation;
   private final Clock clock;
-
-  public RecoverPayInCreationUseCase(
-      CreationStore store, AllocateDepositAddressUseCase allocation, Clock clock) {
-    this.store = store;
-    this.allocation = allocation;
-    this.clock = clock;
-  }
 
   public void recoverAllocations(int limit) {
     requireBatchLimit(limit);

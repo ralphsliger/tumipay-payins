@@ -5,14 +5,12 @@ import com.tumipay.model.merchant.gateways.MerchantDirectory;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceException;
 import java.util.UUID;
+import lombok.RequiredArgsConstructor;
 
+@RequiredArgsConstructor
 public final class JpaMerchantDirectory implements MerchantDirectory {
 
   private final EntityManager entityManager;
-
-  public JpaMerchantDirectory(EntityManager entityManager) {
-    this.entityManager = entityManager;
-  }
 
   @Override
   public boolean exists(UUID merchantId) {

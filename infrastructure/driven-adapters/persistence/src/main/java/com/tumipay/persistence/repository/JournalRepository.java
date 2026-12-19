@@ -23,16 +23,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import lombok.RequiredArgsConstructor;
 
+@RequiredArgsConstructor
 public final class JournalRepository {
 
   private final EntityManager entityManager;
   private final AssetRegistry assets;
-
-  public JournalRepository(EntityManager entityManager, AssetRegistry assets) {
-    this.entityManager = entityManager;
-    this.assets = assets;
-  }
 
   public void insert(JournalEntry entry) {
     entityManager

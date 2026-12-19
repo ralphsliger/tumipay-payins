@@ -13,7 +13,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import lombok.RequiredArgsConstructor;
 
+@RequiredArgsConstructor
 public final class IngestCustodyEventUseCase {
 
   private static final Duration MAX_FUTURE_SKEW = Duration.ofSeconds(60);
@@ -22,14 +24,6 @@ public final class IngestCustodyEventUseCase {
   private final AssetRegistry assets;
   private final Clock clock;
   private final String providerCode;
-
-  public IngestCustodyEventUseCase(
-      CustodyEventRepository repository, AssetRegistry assets, Clock clock, String providerCode) {
-    this.repository = repository;
-    this.assets = assets;
-    this.clock = clock;
-    this.providerCode = providerCode;
-  }
 
   public CustodyReceipt ingest(CustodyEvent event, byte[] body) {
     Instant receivedAt = TimestampPrecision.canonical(clock.instant());

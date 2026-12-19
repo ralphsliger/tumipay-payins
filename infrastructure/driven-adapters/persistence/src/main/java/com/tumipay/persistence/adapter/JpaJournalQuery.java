@@ -9,14 +9,12 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import lombok.RequiredArgsConstructor;
 
+@RequiredArgsConstructor
 public final class JpaJournalQuery implements JournalQuery {
 
   private final EntityManager entityManager;
-
-  public JpaJournalQuery(EntityManager entityManager) {
-    this.entityManager = entityManager;
-  }
 
   @Override
   public List<BalanceByPrecision> findLiabilityNets(UUID merchantId, String assetCode) {

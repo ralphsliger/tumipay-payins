@@ -3,7 +3,9 @@ package com.tumipay.persistence.adapter;
 import jakarta.persistence.EntityManager;
 import java.time.Clock;
 import java.util.Set;
+import lombok.RequiredArgsConstructor;
 
+@RequiredArgsConstructor
 public final class JpaOperationalBacklog {
 
   public static final Set<String> NOTIFICATION_STATUSES =
@@ -13,11 +15,6 @@ public final class JpaOperationalBacklog {
 
   private final EntityManager entityManager;
   private final Clock clock;
-
-  public JpaOperationalBacklog(EntityManager entityManager, Clock clock) {
-    this.entityManager = entityManager;
-    this.clock = clock;
-  }
 
   public long notifications(String status) {
     requireKnown(NOTIFICATION_STATUSES, status);

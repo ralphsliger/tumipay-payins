@@ -12,7 +12,9 @@ import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.UUID;
+import lombok.RequiredArgsConstructor;
 
+@RequiredArgsConstructor
 public final class JpaAssetRegistry implements AssetRegistry {
 
   private static final String DEPLOYMENT_COLUMNS =
@@ -21,10 +23,6 @@ public final class JpaAssetRegistry implements AssetRegistry {
           + "FROM asset_network a JOIN network n ON n.code = a.network_code ";
 
   private final EntityManager entityManager;
-
-  public JpaAssetRegistry(EntityManager entityManager) {
-    this.entityManager = entityManager;
-  }
 
   @Override
   public Optional<SupportedAsset> findEnabled(String assetCode, String networkCode) {

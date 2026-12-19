@@ -6,6 +6,7 @@ import com.tumipay.model.custodyevent.CustodyReceipt;
 import com.tumipay.model.transfer.TransferIdentity;
 import com.tumipay.usecase.ingestcustodyevent.IngestCustodyEventUseCase;
 import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -19,15 +20,12 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequestMapping("/api/v1/custody/events")
+@RequiredArgsConstructor
 public final class CustodyEventController {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(CustodyEventController.class);
 
   private final IngestCustodyEventUseCase ingestCustodyEventUseCase;
-
-  public CustodyEventController(IngestCustodyEventUseCase ingestCustodyEventUseCase) {
-    this.ingestCustodyEventUseCase = ingestCustodyEventUseCase;
-  }
 
   @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
   public ResponseEntity<Envelope<Receipt>> ingest(

@@ -8,18 +8,16 @@ import com.tumipay.usecase.querymerchantbalance.QueryMerchantBalanceUseCase;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Set;
 import java.util.UUID;
+import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
+@RequiredArgsConstructor
 public final class MerchantBalanceController {
 
   private final QueryMerchantBalanceUseCase balances;
-
-  public MerchantBalanceController(QueryMerchantBalanceUseCase balances) {
-    this.balances = balances;
-  }
 
   @GetMapping("/api/v1/merchants/{merchant_id}/balances/{asset_code}")
   public Envelope<Balance> balance(

@@ -21,14 +21,12 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import lombok.RequiredArgsConstructor;
 
+@RequiredArgsConstructor
 public final class CustodyObservationRepository {
 
   private final EntityManager entityManager;
-
-  public CustodyObservationRepository(EntityManager entityManager) {
-    this.entityManager = entityManager;
-  }
 
   public CustodyObservation read(UUID receiptId) {
     Object[] row =

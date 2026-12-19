@@ -39,6 +39,11 @@
             <property name="ignoreComments" value="true"/>
         </module>
         <module name="RegexpSinglelineJava">
+            <property name="format" value="@(?:lombok\.)?(?:Data|Setter)\b"/>
+            <property name="message" value="Use immutable types with explicit behavior, not generated setters."/>
+            <property name="ignoreComments" value="true"/>
+        </module>
+        <module name="RegexpSinglelineJava">
             <property name="format" value="\blenient\s*\(|RETURNS_DEEP_STUBS|Thread\.sleep\s*\("/>
             <property name="message" value="Use strict stubbing and deterministic synchronization."/>
             <property name="ignoreComments" value="true"/>

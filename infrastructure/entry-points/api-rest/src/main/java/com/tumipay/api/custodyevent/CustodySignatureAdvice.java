@@ -5,6 +5,7 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Type;
+import lombok.RequiredArgsConstructor;
 import org.springframework.core.MethodParameter;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpInputMessage;
@@ -15,16 +16,13 @@ import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.servlet.mvc.method.annotation.RequestBodyAdviceAdapter;
 
 @ControllerAdvice(assignableTypes = CustodyEventController.class)
+@RequiredArgsConstructor
 public final class CustodySignatureAdvice extends RequestBodyAdviceAdapter {
 
   public static final String SIGNED_BODY = "com.tumipay.api.custodyevent.signedBody";
   private static final String SIGNATURE_HEADER = "X-Custody-Signature";
 
   private final CustodySignatureVerifier verifier;
-
-  public CustodySignatureAdvice(CustodySignatureVerifier verifier) {
-    this.verifier = verifier;
-  }
 
   @Override
   public boolean supports(

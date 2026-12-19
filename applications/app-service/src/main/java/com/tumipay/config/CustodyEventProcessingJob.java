@@ -1,15 +1,14 @@
 package com.tumipay.config;
 
 import com.tumipay.usecase.processcustodyevents.ProcessCustodyEventsUseCase;
+import lombok.AccessLevel;
+import lombok.RequiredArgsConstructor;
 import org.springframework.scheduling.annotation.Scheduled;
 
+@RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 final class CustodyEventProcessingJob {
 
   private final ProcessCustodyEventsUseCase processing;
-
-  CustodyEventProcessingJob(ProcessCustodyEventsUseCase processing) {
-    this.processing = processing;
-  }
 
   @Scheduled(
       initialDelayString = "${tumipay.custody-events.processing-interval}",

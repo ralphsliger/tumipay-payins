@@ -128,6 +128,8 @@ tasks.register('prepareQualityRuleFixtures') {
             ResourceType: ['void sample() throws java.io.IOException { try (var input = java.nio.file.Files.newInputStream(java.nio.file.Path.of("input"))) {} }', 'IllegalTokenText'],
             LambdaType: ['void sample() { java.util.function.UnaryOperator<String> identity = (var value) -> value; }', 'IllegalTokenText'],
             AutowiredAnnotation: ['@org.springframework.beans.factory.annotation.Autowired Object dependency;', 'RegexpSinglelineJava'],
+            DataAnnotation: ['@lombok.Data class Nested {}', 'RegexpSinglelineJava'],
+            SetterAnnotation: ['@lombok.Setter private String value;', 'RegexpSinglelineJava'],
             BootTestAnnotation: ['@org.springframework.boot.test.context.SpringBootTest class Nested {}', 'RegexpSinglelineJava'],
             AnyMatcher: ['void sample() { any(); }', 'RegexpSinglelineJava'],
             TypedMatcher: ['void sample() { anyString(); }', 'RegexpSinglelineJava'],
@@ -159,6 +161,11 @@ class ExplicitTypes {
         java.util.function.UnaryOperator<String> identity = (String value) -> value;
         assertions().isNull();
         assertions().isNotNull();
+    }
+
+    @lombok.RequiredArgsConstructor
+    static final class Wired {
+        private final String dependency;
     }
 }
 '''

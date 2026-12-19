@@ -11,14 +11,12 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import lombok.RequiredArgsConstructor;
 
+@RequiredArgsConstructor
 public final class CustodyGuardRepository {
 
   private final EntityManager entityManager;
-
-  public CustodyGuardRepository(EntityManager entityManager) {
-    this.entityManager = entityManager;
-  }
 
   public boolean isRegisteredNetwork(String networkCode) {
     return !entityManager

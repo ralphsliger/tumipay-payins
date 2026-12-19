@@ -11,6 +11,7 @@ import java.net.URI;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
@@ -25,18 +26,12 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequestMapping("/api/v1/pay-ins")
+@RequiredArgsConstructor
 public final class PayInController {
   private static final Logger LOGGER = LoggerFactory.getLogger(PayInController.class);
   private final CreatePayInUseCase creation;
   private final QueryPayInUseCase queries;
   private final CreationReplies replies;
-
-  public PayInController(
-      CreatePayInUseCase creation, QueryPayInUseCase queries, CreationReplies replies) {
-    this.creation = creation;
-    this.queries = queries;
-    this.replies = replies;
-  }
 
   @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
   public ResponseEntity<?> create(
