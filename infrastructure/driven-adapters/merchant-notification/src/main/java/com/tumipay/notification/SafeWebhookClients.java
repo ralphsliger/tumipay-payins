@@ -50,6 +50,7 @@ public final class SafeWebhookClients {
                     .setResponseTimeout(Timeout.of(readTimeout))
                     .setConnectionRequestTimeout(Timeout.of(connectTimeout))
                     .build())
+            .disableContentCompression()
             .disableRedirectHandling()
             .disableAutomaticRetries()
             .disableCookieManagement()

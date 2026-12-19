@@ -17,11 +17,14 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -44,6 +47,7 @@ class RestClientMerchantWebhookSenderTest {
   private final AtomicInteger hits = new AtomicInteger();
   private final AtomicInteger redirectTargetHits = new AtomicInteger();
   private final AtomicReference<Received> received = new AtomicReference<>();
+  private final List<String> acceptedEncodings = new CopyOnWriteArrayList<>();
   private final AtomicInteger status = new AtomicInteger(200);
   private final CountDownLatch release = new CountDownLatch(1);
   private HttpServer server;
@@ -54,6 +58,7 @@ class RestClientMerchantWebhookSenderTest {
     server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
     server.createContext("/hook", this::receive);
     server.createContext("/slow", this::slow);
+    server.createContext("/encoded", this::unsupportedEncoding);
     server.createContext(
         "/moved", exchange -> respond(exchange, 302, "http://receiver.test:" + port() + "/target"));
     server.createContext(
@@ -101,6 +106,19 @@ class RestClientMerchantWebhookSenderTest {
     assertThat(rejected.outcome()).isEqualTo(DeliveryOutcome.FAILED);
     assertThat(redirected.failure()).contains(FailureCategory.REDIRECT);
     assertThat(redirectTargetHits).hasValue(0);
+  }
+
+  @Test
+  void unsupportedResponseEncodingNeverExhaustsTheConnectionPool() {
+    RestClientMerchantWebhookSender sender = simulationSender(path("/encoded"));
+    List<DeliveryResult> results = new ArrayList<>();
+
+    for (int delivery = 0; delivery < 6; delivery++) {
+      results.add(sender.send(delivery()));
+    }
+
+    assertThat(results).containsOnly(DeliveryResult.ofStatus(200));
+    assertThat(acceptedEncodings).containsOnlyNulls().hasSize(6);
   }
 
   @Test
@@ -194,6 +212,16 @@ class RestClientMerchantWebhookSenderTest {
             exchange.getRequestHeaders().getFirst("X-TumiPay-Signature"),
             exchange.getRequestHeaders().getFirst("Content-Type")));
     respond(exchange, status.get(), null);
+  }
+
+  private void unsupportedEncoding(HttpExchange exchange) throws IOException {
+    exchange.getRequestBody().readAllBytes();
+    acceptedEncodings.add(exchange.getRequestHeaders().getFirst("Accept-Encoding"));
+    byte[] body = "not-really-compressed".getBytes(StandardCharsets.US_ASCII);
+    exchange.getResponseHeaders().add("Content-Encoding", "x-unsupported");
+    exchange.sendResponseHeaders(200, body.length);
+    exchange.getResponseBody().write(body);
+    exchange.close();
   }
 
   private void slow(HttpExchange exchange) throws IOException {

@@ -47,7 +47,7 @@
 - [x] 9.2 Publish the executable Postman collection, synthetic environment and Newman runner under postman/.
 - [x] 9.3 Publish the onboarding README, sanitized persistent agent instructions and AI usage log; align the CI artifact check.
 ## 10. Structure and developer experience — dependent on 9
-- [ ] 10.1 Mitigate the reachable outbound HTTP client advisory and record the reviewed dependency findings.
+- [x] 10.1 Mitigate the reachable outbound HTTP client advisory and record the reviewed dependency findings.
 - [ ] 10.2 Rename the persistence adapter module and organize its packages by responsibility.
 - [ ] 10.3 Move integration tests into src/test, selected by a JUnit tag, keeping integrationTest and merged coverage.
 - [ ] 10.4 Adopt the scaffold Lombok mode for dependency-only constructors.
