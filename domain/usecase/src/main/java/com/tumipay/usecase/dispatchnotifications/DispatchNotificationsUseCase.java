@@ -12,7 +12,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
-import java.util.function.DoubleSupplier;
+import java.util.function.LongUnaryOperator;
 
 public final class DispatchNotificationsUseCase {
 
@@ -20,7 +20,7 @@ public final class DispatchNotificationsUseCase {
   private final MerchantWebhookSender sender;
   private final RetryPolicy retries;
   private final Clock clock;
-  private final DoubleSupplier random;
+  private final LongUnaryOperator randomBelow;
   private final int batchSize;
   private final Duration lease;
 
@@ -29,7 +29,7 @@ public final class DispatchNotificationsUseCase {
       MerchantWebhookSender sender,
       RetryPolicy retries,
       Clock clock,
-      DoubleSupplier random,
+      LongUnaryOperator randomBelow,
       int batchSize,
       Duration lease) {
     if (batchSize < 1 || batchSize > 100 || lease.isNegative() || lease.isZero()) {
@@ -39,7 +39,7 @@ public final class DispatchNotificationsUseCase {
     this.sender = sender;
     this.retries = retries;
     this.clock = clock;
-    this.random = random;
+    this.randomBelow = randomBelow;
     this.batchSize = batchSize;
     this.lease = lease;
   }
@@ -63,7 +63,7 @@ public final class DispatchNotificationsUseCase {
   private Optional<StoppedNotification> deliver(NotificationDelivery delivery) {
     DeliveryResult result = sender.send(delivery);
     DeliveryCompletion completion =
-        retries.complete(delivery, result, clock.instant(), random.getAsDouble());
+        retries.complete(delivery, result, clock.instant(), randomBelow);
     boolean recorded = deliveries.complete(completion);
     if (!recorded || !completion.status().stopsDelivery()) {
       return Optional.empty();

@@ -50,7 +50,7 @@ class DispatchNotificationsUseCaseTest {
             sender,
             new RetryPolicy(3, Duration.ofSeconds(1), Duration.ofSeconds(300)),
             Clock.fixed(NOW, ZoneOffset.UTC),
-            () -> 0.5,
+            bound -> bound / 2,
             2,
             LEASE);
   }

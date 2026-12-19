@@ -19,27 +19,27 @@ class DeliveryResultTest {
     "299, DELIVERED, ",
     "301, FAILED, REDIRECT",
     "308, FAILED, REDIRECT",
-    "400, FAILED, HTTP_STATUS",
-    "401, FAILED, HTTP_STATUS",
-    "404, FAILED, HTTP_STATUS",
-    "408, RETRY, HTTP_STATUS",
-    "425, RETRY, HTTP_STATUS",
-    "429, RETRY, HTTP_STATUS",
-    "500, RETRY, HTTP_STATUS",
-    "503, RETRY, HTTP_STATUS"
+    "400, FAILED, REJECTED_STATUS",
+    "401, FAILED, REJECTED_STATUS",
+    "404, FAILED, REJECTED_STATUS",
+    "408, RETRY, REJECTED_STATUS",
+    "425, RETRY, REJECTED_STATUS",
+    "429, RETRY, REJECTED_STATUS",
+    "500, RETRY, REJECTED_STATUS",
+    "503, RETRY, REJECTED_STATUS"
   })
   void classifiesMerchantResponses(int status, DeliveryOutcome outcome, FailureCategory category) {
     DeliveryResult result = DeliveryResult.ofStatus(status);
 
     assertThat(result.outcome()).isEqualTo(outcome);
-    assertThat(result.httpStatus()).hasValue(status);
+    assertThat(result.statusCode()).hasValue(status);
     assertThat(result.failure()).isEqualTo(Optional.ofNullable(category));
   }
 
   @Test
   void transportFailureRetriesAndRejectionsFailWithoutStatus() {
     assertThat(DeliveryResult.transportFailure().outcome()).isEqualTo(DeliveryOutcome.RETRY);
-    assertThat(DeliveryResult.rejected(FailureCategory.DESTINATION_REJECTED).httpStatus())
+    assertThat(DeliveryResult.rejected(FailureCategory.DESTINATION_REJECTED).statusCode())
         .isEmpty();
   }
 

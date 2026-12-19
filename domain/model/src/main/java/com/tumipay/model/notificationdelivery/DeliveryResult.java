@@ -6,17 +6,17 @@ import java.util.Optional;
 import java.util.OptionalInt;
 
 public record DeliveryResult(
-    DeliveryOutcome outcome, OptionalInt httpStatus, Optional<FailureCategory> failure) {
+    DeliveryOutcome outcome, OptionalInt statusCode, Optional<FailureCategory> failure) {
 
   public DeliveryResult {
     Objects.requireNonNull(outcome);
-    Objects.requireNonNull(httpStatus);
+    Objects.requireNonNull(statusCode);
     Objects.requireNonNull(failure);
     if ((outcome == DeliveryOutcome.DELIVERED) != failure.isEmpty()) {
       throw new DomainRuleViolation("Only an undelivered result has a failure category");
     }
-    if (httpStatus.isPresent() && (httpStatus.getAsInt() < 100 || httpStatus.getAsInt() > 599)) {
-      throw new DomainRuleViolation("HTTP status must be a valid status code");
+    if (statusCode.isPresent() && (statusCode.getAsInt() < 100 || statusCode.getAsInt() > 599)) {
+      throw new DomainRuleViolation("Status code must be a valid response status");
     }
   }
 
@@ -30,7 +30,7 @@ public record DeliveryResult(
           DeliveryOutcome.FAILED, code, Optional.of(FailureCategory.REDIRECT));
     }
     DeliveryOutcome outcome = isRetryable(status) ? DeliveryOutcome.RETRY : DeliveryOutcome.FAILED;
-    return new DeliveryResult(outcome, code, Optional.of(FailureCategory.HTTP_STATUS));
+    return new DeliveryResult(outcome, code, Optional.of(FailureCategory.REJECTED_STATUS));
   }
 
   public static DeliveryResult transportFailure() {

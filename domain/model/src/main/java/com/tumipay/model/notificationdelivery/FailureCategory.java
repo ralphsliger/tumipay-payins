@@ -2,7 +2,7 @@ package com.tumipay.model.notificationdelivery;
 
 public enum FailureCategory {
   TRANSPORT,
-  HTTP_STATUS,
+  REJECTED_STATUS,
   REDIRECT,
   DESTINATION_REJECTED,
   SIGNING_KEY_UNAVAILABLE

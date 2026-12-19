@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.LongUnaryOperator;
 
 public record RetryPolicy(int maximumAttempts, Duration base, Duration cap) {
 
@@ -21,25 +22,32 @@ public record RetryPolicy(int maximumAttempts, Duration base, Duration cap) {
   }
 
   public DeliveryCompletion complete(
-      NotificationDelivery delivery, DeliveryResult result, Instant finishedAt, double random) {
+      NotificationDelivery delivery,
+      DeliveryResult result,
+      Instant finishedAt,
+      LongUnaryOperator randomBelow) {
     DeliveryStatus status = statusAfter(delivery, result);
     Optional<Instant> next =
         status == DeliveryStatus.PENDING
-            ? Optional.of(finishedAt.plus(delay(delivery.attempt(), random)))
+            ? Optional.of(finishedAt.plus(delay(delivery.attempt(), randomBelow)))
             : Optional.empty();
     return new DeliveryCompletion(delivery, result, status, finishedAt, next);
   }
 
-  public Duration delay(int attempt, double random) {
-    if (attempt < 1 || random < 0 || random >= 1) {
-      throw new IllegalArgumentException("Backoff needs a positive attempt and a unit random");
+  public Duration delay(int attempt, LongUnaryOperator randomBelow) {
+    if (attempt < 1) {
+      throw new IllegalArgumentException("Backoff needs a positive attempt");
     }
     long ceiling = cap.toMillis();
     int doublings = attempt - 1;
     if (doublings < 62 && base.toMillis() <= (cap.toMillis() >> doublings)) {
       ceiling = base.toMillis() << doublings;
     }
-    return Duration.ofMillis((long) Math.floor(random * ceiling));
+    long drawn = randomBelow.applyAsLong(ceiling);
+    if (drawn < 0 || drawn >= ceiling) {
+      throw new IllegalArgumentException("Jitter must be drawn below the backoff ceiling");
+    }
+    return Duration.ofMillis(drawn);
   }
 
   private DeliveryStatus statusAfter(NotificationDelivery delivery, DeliveryResult result) {
