@@ -219,7 +219,8 @@ public final class PostgreSqlCreationFixture implements AutoCloseable {
             outbox_notification, api_idempotency, address_request, address_request_redrive, transfer,
             transfer_guard, custody_event, custody_event_conflict CASCADE
         """);
-    execute("UPDATE asset_network SET active = TRUE");
+    execute("UPDATE asset_network SET active = FALSE WHERE deployment_version > 1");
+    execute("UPDATE asset_network SET active = TRUE WHERE deployment_version = 1");
     execute(
         "UPDATE network SET enabled = TRUE, required_confirmations = 12 WHERE code = 'ETHEREUM'");
     factory.unwrap(SessionFactory.class).getStatistics().clear();

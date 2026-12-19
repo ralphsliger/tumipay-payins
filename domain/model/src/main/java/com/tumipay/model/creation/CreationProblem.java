@@ -14,6 +14,7 @@ public final class CreationProblem extends RuntimeException {
     IDEMPOTENCY_CONFLICT,
     CLIENT_ORDER_CONFLICT,
     PAY_IN_NOT_FOUND,
+    ASSET_NOT_FOUND,
     STORAGE_UNAVAILABLE
   }
 

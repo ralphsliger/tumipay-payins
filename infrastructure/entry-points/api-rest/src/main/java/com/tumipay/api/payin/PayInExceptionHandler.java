@@ -83,6 +83,7 @@ public final class PayInExceptionHandler {
               new ErrorSpec(409, "104", "Client order conflict", "CLIENT_ORDER_CONFLICT");
           case PAY_IN_NOT_FOUND ->
               new ErrorSpec(404, "106", "Pay-in not found", "PAY_IN_NOT_FOUND");
+          case ASSET_NOT_FOUND -> new ErrorSpec(404, "112", "Asset not found", "ASSET_NOT_FOUND");
           case STORAGE_UNAVAILABLE ->
               new ErrorSpec(503, "111", "Storage unavailable", "STORAGE_UNAVAILABLE");
         };

@@ -6,10 +6,10 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
-final class PayInRequestValues {
+public final class PayInRequestValues {
   private PayInRequestValues() {}
 
-  static UUID identifier(String value, String field) {
+  public static UUID identifier(String value, String field) {
     if (value == null
         || !value.matches(
             "[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}")) {
@@ -32,7 +32,7 @@ final class PayInRequestValues {
     return limit;
   }
 
-  static void query(HttpServletRequest request, Set<String> permitted) {
+  public static void query(HttpServletRequest request, Set<String> permitted) {
     for (Map.Entry<String, String[]> entry : request.getParameterMap().entrySet()) {
       if (!permitted.contains(entry.getKey()) || entry.getValue().length != 1) {
         throw CreationProblem.invalid("query");
