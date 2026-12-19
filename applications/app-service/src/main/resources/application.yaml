@@ -42,6 +42,8 @@ logging:
   structured:
     format:
       console: logstash
+  level:
+    org.hibernate.engine.jdbc.spi.SqlExceptionHelper: "OFF"
 tumipay:
   pay-ins:
     default-expiration-minutes: 30
