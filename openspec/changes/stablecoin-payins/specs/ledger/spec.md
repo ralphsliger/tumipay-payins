@@ -42,3 +42,8 @@ An order SHALL settle only in the deployment, decimals and maximum amount snapsh
 #### Scenario: Registry denomination changed after creation
 - **WHEN** a deployment's decimals or maximum amount differ from an order's snapshot
 - **THEN** PostgreSQL rejects the change, and any inconsistent order fails rehydration without posting accounting.
+### Requirement: Settlement bound to a recorded transfer
+PostgreSQL SHALL accept a settlement entry only when its network, transaction hash and log index identify a recorded transfer of the same order with the same amount.
+#### Scenario: Settlement naming a foreign transfer
+- **WHEN** a settlement entry names a transfer identity that belongs to another order or carries another amount
+- **THEN** PostgreSQL rejects the commit and no posting, reference or history survives.

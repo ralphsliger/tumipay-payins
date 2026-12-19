@@ -53,3 +53,13 @@ Delivery SHALL include wrapper, Docker Compose, blank environment template, runn
 #### Scenario: Clean evaluation environment
 - **WHEN** a reviewer follows the delivered documented setup
 - **THEN** the application and required tests reproduce with synthetic data only; unavailable prerequisites/failing gates are reported honestly instead of skipped as success.
+### Requirement: Least-privilege runtime process
+The application process SHALL hold only the runtime database role. Schema migration SHALL run as a separate step with a non-superuser owner role, and the database superuser credential SHALL stay inside the database container. Operational endpoints SHALL be served on a management port separate from the business API.
+#### Scenario: Compromised application process
+- **WHEN** an attacker controls the application process and its environment
+- **THEN** it holds only runtime credentials and cannot disable triggers, truncate tables or rewrite journal, posting or history rows.
+### Requirement: Correlated and observable failures
+Every HTTP response SHALL carry the resolved X-Correlation-Id header, the same identifier SHALL be present in log entries for the request, and unexpected failures SHALL be logged once with it and without request data. Only request parsing and domain validation SHALL produce 400 code100; server defects SHALL produce 500 code114.
+#### Scenario: Unexpected server failure
+- **WHEN** a request fails because of a server defect
+- **THEN** the client receives 500 code114 with the correlation id in the body and response header, and the same id and failure are logged.

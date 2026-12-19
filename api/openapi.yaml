@@ -3,7 +3,7 @@ info:
   title: TumiPay simulated stablecoin pay-ins
   version: 0.1.0
   description: |
-    Initial review contract, not an implemented API. Synthetic data only.
+    Implemented local evaluation contract. Synthetic data only.
     Never send real funds. No user authentication; merchant_id is not authorization.
     Private evaluation deployment only. All monetary fields are integer strings.
     Success is response_code "000" and response_message "Successful operation".
@@ -291,7 +291,7 @@ components:
     Correlation:
       name: X-Correlation-Id
       in: header
-      description: Safe correlation identifier generated if absent, not an idempotency key
+      description: Safe correlation identifier, generated if absent or invalid, echoed in the X-Correlation-Id header of every response and logged; not an idempotency key
       schema: {type: string, maxLength: 64, pattern: '^[A-Za-z0-9._:-]{1,64}$'}
     Limit:
       name: limit

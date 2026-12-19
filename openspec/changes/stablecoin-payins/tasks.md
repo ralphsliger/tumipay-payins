@@ -40,4 +40,5 @@
 - [ ] 8.1 Execute all mandatory/extra unit and real PostgreSQL tests, architecture/format/static/security/coverage gates and measured query/resource review (P08).
 - [ ] 8.2 Perform independent actual-code Principal review and fix findings with tests, preserving spec consistency.
 - [ ] 8.3 Deliver runnable Compose/blank env template/README/curl-HMAC/diagrams/GitHub Actions and proposed production deployment runbook.
+- [ ] 8.5 Apply the Phase 8 corrections: separate least-privilege migration, management port, correlation and error logging, independent workers, measured claim/index improvements, V6 settlement-transfer binding and repeated-conflict handling, each with tests.
 - [ ] 8.4 Execute clean-environment verification, final requirement/test audit and public defense/AI-disclosure/quality reports (P09).

@@ -70,3 +70,8 @@ A conflicting duplicate SHALL NOT reverse or invalidate an existing settlement. 
 #### Scenario: Conflict after settlement
 - **WHEN** changed bytes for an already settled transfer's event arrive
 - **THEN** the order is held with CONFLICTING_TRANSFER_FACTS, its settlement and the merchant balance are unchanged, and the claimed destination's order is unaffected.
+### Requirement: Repeated conflicts do not revive work
+Repeating an already recorded conflicting duplicate SHALL return the conflict again without requeuing the original receipt or resetting its attempts; only a newly recorded conflict SHALL requeue it.
+#### Scenario: Provider resends the same conflicting bytes
+- **WHEN** identical conflicting bytes for a known event id arrive again after the first conflict was recorded
+- **THEN** respond 409 code108 and leave the original receipt status and attempts unchanged.
