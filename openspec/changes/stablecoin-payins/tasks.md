@@ -30,11 +30,11 @@
 - [x] 6.3 Implement exact ledger-derived per-asset balance including mixed-denomination rescaling.
 - [x] 6.4 Execute direct SQL/runtime-role integrity, rollback and independent-connection T20–T24,T27/concurrent reversal tests; synchronize verification evidence (P06).
 ## 7. Merchant outbox — dependent on 6
-- [ ] 7.0 Review the conflicting-destination limitation: prove that conflicts never settle, block or reverse another destination's order and never reverse a valid settlement.
-- [ ] 7.1 Implement immutable notification payload/sequence/key references and bounded fenced multi-instance claiming.
-- [ ] 7.2 Implement exact-byte HMAC sender with concrete rebinding-safe egress, HTTPS allowlist, no redirects and finite HTTP timeouts.
-- [ ] 7.3 Implement retry classification/capped jitter/backoff/lease recovery/exhaustion and audited operational redrive.
-- [ ] 7.4 Execute T25,T28, signature/SSRF/redirect/fencing/lost-response tests; update public runbook and verification evidence (P07).
+- [x] 7.0 Review the conflicting-destination limitation: prove that conflicts never settle, block or reverse another destination's order and never reverse a valid settlement.
+- [x] 7.1 Implement immutable notification payload/sequence/key references and bounded fenced multi-instance claiming.
+- [x] 7.2 Implement exact-byte HMAC sender with concrete rebinding-safe egress, HTTPS allowlist, no redirects and finite HTTP timeouts.
+- [x] 7.3 Implement retry classification/capped jitter/backoff/lease recovery/exhaustion and audited operational redrive.
+- [x] 7.4 Execute T25,T28, signature/SSRF/redirect/fencing/lost-response tests; update public runbook and verification evidence (P07).
 - [ ] 7.5 Provide the isolated local merchant receiver, simulation egress mode and an executable lifecycle Postman collection; expose stuck-work metrics.
 ## 8. Quality and delivery — dependent on 7
 - [ ] 8.1 Execute all mandatory/extra unit and real PostgreSQL tests, architecture/format/static/security/coverage gates and measured query/resource review (P08).
