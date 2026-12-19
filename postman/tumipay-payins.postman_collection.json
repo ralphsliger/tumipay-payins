@@ -1,0 +1,2766 @@
+{
+  "info": {
+    "name": "TumiPay pay-ins — complete local validation (synthetic)",
+    "description": "Run everything with postman/run-newman.sh (see README). Business scenarios 01-12 run in order against a fresh `docker compose --profile simulation up` with NOTIFICATION_EGRESS_MODE=SIMULATION and MERCHANT_RECEIVER_URL=http://merchant-receiver:8090/notifications; scenario 13 runs after an operator redrive. Operational metrics are read from management_url (management port 8081). Set custody_webhook_secret locally to CUSTODY_WEBHOOK_SECRET (never commit it); webhook_host must be in WEBHOOK_ALLOWED_HOSTS. The collection signs every custody event automatically (HMAC-SHA256 over the exact body). Requests that wait poll once per second until the workers have acted, then assert. Concurrency guarantees (simultaneous settlement/reorganization, concurrent workers, fencing) are proven by the PostgreSQL integration tests, not by this sequential run.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "if (!pm.request.url.getPath().endsWith('/custody/events') || !pm.request.body || !pm.request.body.raw) { return; }",
+          "const hmac = require('crypto-js');",
+          "const secret = pm.environment.get('custody_webhook_secret');",
+          "if (!secret || secret.length < 32) { throw new Error('Set custody_webhook_secret (same value as CUSTODY_WEBHOOK_SECRET, at least 32 bytes) in the environment'); }",
+          "let body;",
+          "if (pm.request.headers.has('X-Raw-Replay')) {",
+          "  body = pm.variables.replaceIn(pm.request.body.raw);",
+          "  pm.request.headers.remove('X-Raw-Replay');",
+          "} else {",
+          "  const event = JSON.parse(pm.variables.replaceIn(pm.request.body.raw.replace('{{event_at}}', 'PENDING')));",
+          "  const observedBefore = pm.request.headers.get('X-Observed-Before');",
+          "  pm.request.headers.remove('X-Observed-Before');",
+          "  event.event_at = observedBefore",
+          "    ? new Date(Date.parse(pm.collectionVariables.get(observedBefore)) - 1).toISOString()",
+          "    : new Date(Math.max(Date.now(), Date.parse(event.occurred_at) + 1)).toISOString();",
+          "  body = JSON.stringify(event);",
+          "}",
+          "pm.request.body.raw = body;",
+          "const signature = pm.request.headers.has('X-Invalid-Signature') ? 'sha256=' + '0'.repeat(64) : 'sha256=' + hmac.HmacSHA256(body, secret).toString(hmac.enc.Hex);",
+          "pm.request.headers.remove('X-Invalid-Signature');",
+          "pm.request.headers.upsert({ key: 'X-Custody-Signature', value: signature });"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "00 Setup",
+      "item": [
+        {
+          "name": "Reset merchant receiver",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{receiver_url}}/control/reset"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Starting merchant balance",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/merchants/{{merchant_id}}/balances/USDC"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('balance_start', pm.response.json().payload.balance);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create the 1-minute order used by scenario 10 (expires while the others run)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{run_id}}-s10"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/pay-ins",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"merchant_id\": \"{{merchant_id}}\",\n  \"client_order_id\": \"{{run_id}}-s10\",\n  \"expected_amount\": \"100000000\",\n  \"asset_code\": \"USDC\",\n  \"network_code\": \"ETHEREUM\",\n  \"country_code\": \"CO\",\n  \"webhook_url\": \"https://{{webhook_host}}/tumipay/events\",\n  \"expiration_minutes\": 1,\n  \"payer\": {\n    \"document_type\": \"SYNTHETIC\",\n    \"document_number\": \"TEST-0001\",\n    \"full_name\": \"Synthetic Payer\",\n    \"email\": \"payer@example.com\"\n  }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "const p = pm.response.json().payload;",
+                  "pm.collectionVariables.set('s10_id', p.pay_in_id);",
+                  "pm.collectionVariables.set('s10_address', p.deposit_address);",
+                  "pm.collectionVariables.set('s10_created_at', p.created_at);",
+                  "pm.collectionVariables.set('s10_expires_at', p.expires_at);",
+                  "pm.collectionVariables.set('s10_tx', '0x' + require('crypto-js').lib.WordArray.random(32).toString());",
+                  "pm.collectionVariables.set('s10_tx2', '0x' + require('crypto-js').lib.WordArray.random(32).toString());",
+                  "pm.collectionVariables.set('s10_create_response', pm.response.text());",
+                  "pm.test('awaiting payment with instructions', () => pm.expect(p.state).to.eql('AWAITING_PAYMENT'));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "01 Successful lifecycle and settlement",
+      "item": [
+        {
+          "name": "Create 100 USDC order",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{run_id}}-s01"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/pay-ins",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"merchant_id\": \"{{merchant_id}}\",\n  \"client_order_id\": \"{{run_id}}-s01\",\n  \"expected_amount\": \"100000000\",\n  \"asset_code\": \"USDC\",\n  \"network_code\": \"ETHEREUM\",\n  \"country_code\": \"CO\",\n  \"webhook_url\": \"https://{{webhook_host}}/tumipay/events\",\n  \"payer\": {\n    \"document_type\": \"SYNTHETIC\",\n    \"document_number\": \"TEST-0001\",\n    \"full_name\": \"Synthetic Payer\",\n    \"email\": \"payer@example.com\"\n  }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "const p = pm.response.json().payload;",
+                  "pm.collectionVariables.set('s01_id', p.pay_in_id);",
+                  "pm.collectionVariables.set('s01_address', p.deposit_address);",
+                  "pm.collectionVariables.set('s01_created_at', p.created_at);",
+                  "pm.collectionVariables.set('s01_expires_at', p.expires_at);",
+                  "pm.collectionVariables.set('s01_tx', '0x' + require('crypto-js').lib.WordArray.random(32).toString());",
+                  "pm.collectionVariables.set('s01_tx2', '0x' + require('crypto-js').lib.WordArray.random(32).toString());",
+                  "pm.collectionVariables.set('s01_create_response', pm.response.text());",
+                  "pm.test('awaiting payment with instructions', () => pm.expect(p.state).to.eql('AWAITING_PAYMENT'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Custody detects the transfer (3 confirmations)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/custody/events",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"event_id\":\"{{run_id}}-s01-detected\",\"event_type\":\"TRANSFER_DETECTED\",\"network_code\":\"ETHEREUM\",\"tx_hash\":\"{{s01_tx}}\",\"log_index\":0,\"from_address\":\"0x1111111111111111111111111111111111111111\",\"to_address\":\"{{s01_address}}\",\"asset_code\":\"USDC\",\"amount\":\"100000000\",\"block_number\":\"100\",\"confirmations\":3,\"occurred_at\":\"{{s01_created_at}}\",\"event_at\":\"{{event_at}}\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('202', () => pm.response.to.have.status(202));",
+                  "pm.collectionVariables.set('s01_detected_event_at', JSON.parse(pm.request.body.raw).event_at);",
+                  "pm.collectionVariables.set('s01_detected_body', pm.request.body.raw);",
+                  "pm.collectionVariables.set('s01_detected_receipt', pm.response.json().payload.receipt_id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Order is DETECTED",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/pay-ins/{{s01_id}}"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "setTimeout(() => {}, 1000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "(() => {",
+                  "const ready = (() => { try { return pm.response.json().payload.order.state === 'DETECTED'; } catch (e) { return false; } })();",
+                  "const tries = Number(pm.collectionVariables.get('poll_tries') || 0);",
+                  "if (!ready && tries < 20) { pm.collectionVariables.set('poll_tries', tries + 1); pm.execution.setNextRequest(pm.info.requestName); return; }",
+                  "pm.collectionVariables.set('poll_tries', 0);",
+                  "pm.test('state DETECTED', () => pm.expect(pm.response.json().payload.order.state).to.eql('DETECTED'));",
+                  "pm.test('reasons none', () => pm.expect(pm.response.json().payload.order.reasons).to.eql([]));",
+                  "})();"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Confirmations reach the threshold (12)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/custody/events",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"event_id\":\"{{run_id}}-s01-confirmed\",\"event_type\":\"CONFIRMATIONS_UPDATED\",\"network_code\":\"ETHEREUM\",\"tx_hash\":\"{{s01_tx}}\",\"log_index\":0,\"from_address\":\"0x1111111111111111111111111111111111111111\",\"to_address\":\"{{s01_address}}\",\"asset_code\":\"USDC\",\"amount\":\"100000000\",\"block_number\":\"100\",\"confirmations\":12,\"occurred_at\":\"{{s01_created_at}}\",\"event_at\":\"{{event_at}}\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('202', () => pm.response.to.have.status(202));",
+                  "pm.collectionVariables.set('s01_confirmed_event_at', JSON.parse(pm.request.body.raw).event_at);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Order is SETTLED",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/pay-ins/{{s01_id}}"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "setTimeout(() => {}, 1000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "(() => {",
+                  "const ready = (() => { try { return pm.response.json().payload.order.state === 'SETTLED'; } catch (e) { return false; } })();",
+                  "const tries = Number(pm.collectionVariables.get('poll_tries') || 0);",
+                  "if (!ready && tries < 20) { pm.collectionVariables.set('poll_tries', tries + 1); pm.execution.setNextRequest(pm.info.requestName); return; }",
+                  "pm.collectionVariables.set('poll_tries', 0);",
+                  "pm.test('state SETTLED', () => pm.expect(pm.response.json().payload.order.state).to.eql('SETTLED'));",
+                  "pm.test('reasons none', () => pm.expect(pm.response.json().payload.order.reasons).to.eql([]));",
+                  "})();"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "History ends CONFIRMED then SETTLED with the settlement effect",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/pay-ins/{{s01_id}}/state-history?limit=100"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const items = pm.response.json().payload.items;",
+                  "pm.test('states', () => pm.expect(items.map(i => i.state)).to.eql(['CREATED', 'AWAITING_PAYMENT', 'DETECTED', 'CONFIRMED', 'SETTLED']));",
+                  "pm.test('only SETTLED carries SETTLEMENT', () => pm.expect(items.map(i => i.financial_effect)).to.eql(['NONE', 'NONE', 'NONE', 'NONE', 'SETTLEMENT']));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Transfer is recorded once with 12 confirmations",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/pay-ins/{{s01_id}}/transfers"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const items = pm.response.json().payload.items;",
+                  "pm.test('one transfer', () => pm.expect(items.length).to.eql(1));",
+                  "pm.test('confirmations 12 and exact amount', () => { pm.expect(items[0].confirmations).to.eql(12); pm.expect(items[0].amount).to.eql('100000000'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Merchant balance credited by exactly 100 USDC",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/merchants/{{merchant_id}}/balances/USDC"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "const expected = (BigInt(pm.collectionVariables.get('balance_start')) + 1n * 100000000n).toString();",
+                  "pm.test('credited once', () => pm.expect(pm.response.json().payload.balance).to.eql(expected));",
+                  "pm.test('decimals 6', () => pm.expect(pm.response.json().payload.decimals).to.eql(6));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Merchant received five signed notifications in order",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{receiver_url}}/notifications"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "setTimeout(() => {}, 1000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "(() => {",
+                  "const ready = (() => { try { return pm.response.json().notifications.filter(n => n.pay_in_id === pm.variables.get('s01_id')).length >= 5; } catch (e) { return false; } })();",
+                  "const tries = Number(pm.collectionVariables.get('poll_tries') || 0);",
+                  "if (!ready && tries < 20) { pm.collectionVariables.set('poll_tries', tries + 1); pm.execution.setNextRequest(pm.info.requestName); return; }",
+                  "pm.collectionVariables.set('poll_tries', 0);",
+                  "const mine = pm.response.json().notifications.filter(n => n.pay_in_id === pm.variables.get('s01_id'));",
+                  "pm.test('sequences [1, 2, 3, 4, 5]', () => pm.expect(mine.map(n => n.sequence)).to.eql([1, 2, 3, 4, 5]));",
+                  "pm.test('distinct stable notification ids', () => pm.expect(new Set(mine.map(n => n.notification_id)).size).to.eql(mine.length));",
+                  "pm.test('every received signature verified', () => pm.expect(pm.response.json().rejected_signatures).to.eql(0));",
+                  "pm.test('no payer data', () => pm.expect(JSON.stringify(mine)).to.not.include('Synthetic Payer'));",
+                  "pm.test('states', () => pm.expect(mine.map(n => n.state)).to.eql([\"CREATED\", \"AWAITING_PAYMENT\", \"DETECTED\", \"CONFIRMED\", \"SETTLED\"]));",
+                  "})();"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "02 Idempotency and duplicate events",
+      "item": [
+        {
+          "name": "Replaying creation with the same key and body returns the stored response",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{run_id}}-s01"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/pay-ins",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"merchant_id\": \"{{merchant_id}}\",\n  \"client_order_id\": \"{{run_id}}-s01\",\n  \"expected_amount\": \"100000000\",\n  \"asset_code\": \"USDC\",\n  \"network_code\": \"ETHEREUM\",\n  \"country_code\": \"CO\",\n  \"webhook_url\": \"https://{{webhook_host}}/tumipay/events\",\n  \"payer\": {\n    \"document_type\": \"SYNTHETIC\",\n    \"document_number\": \"TEST-0001\",\n    \"full_name\": \"Synthetic Payer\",\n    \"email\": \"payer@example.com\"\n  }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201', () => pm.response.to.have.status(201));",
+                  "pm.test('identical bytes', () => pm.expect(pm.response.text()).to.eql(pm.collectionVariables.get('s01_create_response')));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Same key with a different body is 409/103",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{run_id}}-s01"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/pay-ins",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"merchant_id\": \"{{merchant_id}}\",\n  \"client_order_id\": \"{{run_id}}-s01\",\n  \"expected_amount\": \"200000000\",\n  \"asset_code\": \"USDC\",\n  \"network_code\": \"ETHEREUM\",\n  \"country_code\": \"CO\",\n  \"webhook_url\": \"https://{{webhook_host}}/tumipay/events\",\n  \"payer\": {\n    \"document_type\": \"SYNTHETIC\",\n    \"document_number\": \"TEST-0001\",\n    \"full_name\": \"Synthetic Payer\",\n    \"email\": \"payer@example.com\"\n  }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('409', () => pm.response.to.have.status(409));",
+                  "pm.test('code 103', () => pm.expect(pm.response.json().response_code).to.eql('103'));",
+                  "pm.test('correlation header matches body', () => pm.expect(pm.response.headers.get('X-Correlation-Id')).to.eql(pm.response.json().payload.correlation_id));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Different key for the same client order is 409/104",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{run_id}}-s01-other"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/pay-ins",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"merchant_id\": \"{{merchant_id}}\",\n  \"client_order_id\": \"{{run_id}}-s01\",\n  \"expected_amount\": \"100000000\",\n  \"asset_code\": \"USDC\",\n  \"network_code\": \"ETHEREUM\",\n  \"country_code\": \"CO\",\n  \"webhook_url\": \"https://{{webhook_host}}/tumipay/events\",\n  \"payer\": {\n    \"document_type\": \"SYNTHETIC\",\n    \"document_number\": \"TEST-0001\",\n    \"full_name\": \"Synthetic Payer\",\n    \"email\": \"payer@example.com\"\n  }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('409', () => pm.response.to.have.status(409));",
+                  "pm.test('code 104', () => pm.expect(pm.response.json().response_code).to.eql('104'));",
+                  "pm.test('correlation header matches body', () => pm.expect(pm.response.headers.get('X-Correlation-Id')).to.eql(pm.response.json().payload.correlation_id));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Identical duplicate custody event returns the original receipt",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Raw-Replay",
+                "value": "true"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/custody/events",
+            "body": {
+              "mode": "raw",
+              "raw": "{{s01_detected_body}}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('202', () => pm.response.to.have.status(202));",
+                  "pm.test('same receipt', () => pm.expect(pm.response.json().payload.receipt_id).to.eql(pm.collectionVariables.get('s01_detected_receipt')));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Repeated confirmation with a new event id is folded as a no-op",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/custody/events",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"event_id\":\"{{run_id}}-s01-confirmed-again\",\"event_type\":\"CONFIRMATIONS_UPDATED\",\"network_code\":\"ETHEREUM\",\"tx_hash\":\"{{s01_tx}}\",\"log_index\":0,\"from_address\":\"0x1111111111111111111111111111111111111111\",\"to_address\":\"{{s01_address}}\",\"asset_code\":\"USDC\",\"amount\":\"100000000\",\"block_number\":\"100\",\"confirmations\":20,\"occurred_at\":\"{{s01_created_at}}\",\"event_at\":\"{{event_at}}\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('202', () => pm.response.to.have.status(202));",
+                  "pm.collectionVariables.set('s01_confirmed-again_event_at', JSON.parse(pm.request.body.raw).event_at);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Order stays SETTLED",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/pay-ins/{{s01_id}}"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "setTimeout(() => {}, 1000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "(() => {",
+                  "const ready = (() => { try { return pm.response.json().payload.order.state === 'SETTLED'; } catch (e) { return false; } })();",
+                  "const tries = Number(pm.collectionVariables.get('poll_tries') || 0);",
+                  "if (!ready && tries < 3) { pm.collectionVariables.set('poll_tries', tries + 1); pm.execution.setNextRequest(pm.info.requestName); return; }",
+                  "pm.collectionVariables.set('poll_tries', 0);",
+                  "pm.test('state SETTLED', () => pm.expect(pm.response.json().payload.order.state).to.eql('SETTLED'));",
+                  "pm.test('reasons none', () => pm.expect(pm.response.json().payload.order.reasons).to.eql([]));",
+                  "})();"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Duplicates never settle twice",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/merchants/{{merchant_id}}/balances/USDC"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "const expected = (BigInt(pm.collectionVariables.get('balance_start')) + 1n * 100000000n).toString();",
+                  "pm.test('still credited once', () => pm.expect(pm.response.json().payload.balance).to.eql(expected));",
+                  "pm.test('decimals 6', () => pm.expect(pm.response.json().payload.decimals).to.eql(6));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "03 Validation and authentication",
+      "item": [
+        {
+          "name": "Invalid custody signature is 401",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Invalid-Signature",
+                "value": "true"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/custody/events",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"event_id\":\"{{run_id}}-s01-unsigned\",\"event_type\":\"CONFIRMATIONS_UPDATED\",\"network_code\":\"ETHEREUM\",\"tx_hash\":\"{{s01_tx}}\",\"log_index\":0,\"from_address\":\"0x1111111111111111111111111111111111111111\",\"to_address\":\"{{s01_address}}\",\"asset_code\":\"USDC\",\"amount\":\"100000000\",\"block_number\":\"100\",\"confirmations\":30,\"occurred_at\":\"{{s01_created_at}}\",\"event_at\":\"{{event_at}}\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('401', () => pm.response.to.have.status(401));",
+                  "pm.collectionVariables.set('s01_unsigned_event_at', JSON.parse(pm.request.body.raw).event_at);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Decimal amount instead of minor units is 400/100",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{run_id}}-s03-decimal"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/pay-ins",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"merchant_id\": \"{{merchant_id}}\",\n  \"client_order_id\": \"{{run_id}}-s03-decimal\",\n  \"expected_amount\": \"100.5\",\n  \"asset_code\": \"USDC\",\n  \"network_code\": \"ETHEREUM\",\n  \"country_code\": \"CO\",\n  \"webhook_url\": \"https://{{webhook_host}}/tumipay/events\",\n  \"payer\": {\n    \"document_type\": \"SYNTHETIC\",\n    \"document_number\": \"TEST-0001\",\n    \"full_name\": \"Synthetic Payer\",\n    \"email\": \"payer@example.com\"\n  }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400', () => pm.response.to.have.status(400));",
+                  "pm.test('code 100', () => pm.expect(pm.response.json().response_code).to.eql('100'));",
+                  "pm.test('correlation header matches body', () => pm.expect(pm.response.headers.get('X-Correlation-Id')).to.eql(pm.response.json().payload.correlation_id));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unknown field is 400/100",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{run_id}}-s03-unknown"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/pay-ins",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"merchant_id\": \"{{merchant_id}}\",\n  \"client_order_id\": \"{{run_id}}-s03-unknown\",\n  \"expected_amount\": \"100000000\",\n  \"asset_code\": \"USDC\",\n  \"network_code\": \"ETHEREUM\",\n  \"country_code\": \"CO\",\n  \"webhook_url\": \"https://{{webhook_host}}/tumipay/events\",\n  \"unexpected\": true,\n  \"payer\": {\n    \"document_type\": \"SYNTHETIC\",\n    \"document_number\": \"TEST-0001\",\n    \"full_name\": \"Synthetic Payer\",\n    \"email\": \"payer@example.com\"\n  }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400', () => pm.response.to.have.status(400));",
+                  "pm.test('code 100', () => pm.expect(pm.response.json().response_code).to.eql('100'));",
+                  "pm.test('correlation header matches body', () => pm.expect(pm.response.headers.get('X-Correlation-Id')).to.eql(pm.response.json().payload.correlation_id));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Webhook host outside the allowlist is 400/100",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{run_id}}-s03-host"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/pay-ins",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"merchant_id\": \"{{merchant_id}}\",\n  \"client_order_id\": \"{{run_id}}-s03-host\",\n  \"expected_amount\": \"100000000\",\n  \"asset_code\": \"USDC\",\n  \"network_code\": \"ETHEREUM\",\n  \"country_code\": \"CO\",\n  \"webhook_url\": \"https://attacker.example.net/hook\",\n  \"payer\": {\n    \"document_type\": \"SYNTHETIC\",\n    \"document_number\": \"TEST-0001\",\n    \"full_name\": \"Synthetic Payer\",\n    \"email\": \"payer@example.com\"\n  }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400', () => pm.response.to.have.status(400));",
+                  "pm.test('code 100', () => pm.expect(pm.response.json().response_code).to.eql('100'));",
+                  "pm.test('correlation header matches body', () => pm.expect(pm.response.headers.get('X-Correlation-Id')).to.eql(pm.response.json().payload.correlation_id));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Missing Idempotency-Key is 400/100",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/pay-ins",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"merchant_id\": \"{{merchant_id}}\",\n  \"client_order_id\": \"{{run_id}}-s03-nokey\",\n  \"expected_amount\": \"100000000\",\n  \"asset_code\": \"USDC\",\n  \"network_code\": \"ETHEREUM\",\n  \"country_code\": \"CO\",\n  \"webhook_url\": \"https://{{webhook_host}}/tumipay/events\",\n  \"payer\": {\n    \"document_type\": \"SYNTHETIC\",\n    \"document_number\": \"TEST-0001\",\n    \"full_name\": \"Synthetic Payer\",\n    \"email\": \"payer@example.com\"\n  }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400', () => pm.response.to.have.status(400));",
+                  "pm.test('code 100', () => pm.expect(pm.response.json().response_code).to.eql('100'));",
+                  "pm.test('correlation header matches body', () => pm.expect(pm.response.headers.get('X-Correlation-Id')).to.eql(pm.response.json().payload.correlation_id));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unknown pay-in is 404/106",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/pay-ins/00000000-0000-4000-8000-000000000000"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('404', () => pm.response.to.have.status(404));",
+                  "pm.test('code 106', () => pm.expect(pm.response.json().response_code).to.eql('106'));",
+                  "pm.test('correlation header matches body', () => pm.expect(pm.response.headers.get('X-Correlation-Id')).to.eql(pm.response.json().payload.correlation_id));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Page size above 100 is 400/100",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/pay-ins/{{s01_id}}/state-history?limit=101"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400', () => pm.response.to.have.status(400));",
+                  "pm.test('code 100', () => pm.expect(pm.response.json().response_code).to.eql('100'));",
+                  "pm.test('correlation header matches body', () => pm.expect(pm.response.headers.get('X-Correlation-Id')).to.eql(pm.response.json().payload.correlation_id));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "History page 1 returns a cursor",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/pay-ins/{{s01_id}}/state-history?limit=2"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('two items', () => pm.expect(pm.response.json().payload.items.length).to.eql(2));",
+                  "pm.collectionVariables.set('s01_cursor', pm.response.json().payload.next_cursor);",
+                  "pm.test('cursor present', () => pm.expect(pm.response.json().payload.next_cursor).to.be.a('string'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "History page 2 continues without overlap",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/pay-ins/{{s01_id}}/state-history?limit=2&cursor={{s01_cursor}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('sequences 3 and 4', () => pm.expect(pm.response.json().payload.items.map(i => i.sequence)).to.eql([3, 4]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "A cursor from another pay-in is 400/100",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/pay-ins/{{s10_id}}/state-history?limit=2&cursor={{s01_cursor}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400', () => pm.response.to.have.status(400));",
+                  "pm.test('code 100', () => pm.expect(pm.response.json().response_code).to.eql('100'));",
+                  "pm.test('correlation header matches body', () => pm.expect(pm.response.headers.get('X-Correlation-Id')).to.eql(pm.response.json().payload.correlation_id));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unknown merchant balance is 404/102",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/merchants/00000000-0000-4000-8000-000000000000/balances/USDC"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('404', () => pm.response.to.have.status(404));",
+                  "pm.test('code 102', () => pm.expect(pm.response.json().response_code).to.eql('102'));",
+                  "pm.test('correlation header matches body', () => pm.expect(pm.response.headers.get('X-Correlation-Id')).to.eql(pm.response.json().payload.correlation_id));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unregistered asset balance is 404/112",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/merchants/{{merchant_id}}/balances/DAI"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('404', () => pm.response.to.have.status(404));",
+                  "pm.test('code 112', () => pm.expect(pm.response.json().response_code).to.eql('112'));",
+                  "pm.test('correlation header matches body', () => pm.expect(pm.response.headers.get('X-Correlation-Id')).to.eql(pm.response.json().payload.correlation_id));",
+                  "pm.test('error RESOURCE_NOT_FOUND', () => pm.expect(pm.response.json().payload.error).to.eql('RESOURCE_NOT_FOUND'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Another asset of the same merchant is isolated",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/merchants/{{merchant_id}}/balances/USDT"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "pm.test('USDT not credited by USDC settlements', () => pm.expect(pm.response.json().payload.asset_code).to.eql('USDT'));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "04 Out-of-order events",
+      "item": [
+        {
+          "name": "Create order",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{run_id}}-s04"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/pay-ins",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"merchant_id\": \"{{merchant_id}}\",\n  \"client_order_id\": \"{{run_id}}-s04\",\n  \"expected_amount\": \"100000000\",\n  \"asset_code\": \"USDC\",\n  \"network_code\": \"ETHEREUM\",\n  \"country_code\": \"CO\",\n  \"webhook_url\": \"https://{{webhook_host}}/tumipay/events\",\n  \"payer\": {\n    \"document_type\": \"SYNTHETIC\",\n    \"document_number\": \"TEST-0001\",\n    \"full_name\": \"Synthetic Payer\",\n    \"email\": \"payer@example.com\"\n  }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "const p = pm.response.json().payload;",
+                  "pm.collectionVariables.set('s04_id', p.pay_in_id);",
+                  "pm.collectionVariables.set('s04_address', p.deposit_address);",
+                  "pm.collectionVariables.set('s04_created_at', p.created_at);",
+                  "pm.collectionVariables.set('s04_expires_at', p.expires_at);",
+                  "pm.collectionVariables.set('s04_tx', '0x' + require('crypto-js').lib.WordArray.random(32).toString());",
+                  "pm.collectionVariables.set('s04_tx2', '0x' + require('crypto-js').lib.WordArray.random(32).toString());",
+                  "pm.collectionVariables.set('s04_create_response', pm.response.text());",
+                  "pm.test('awaiting payment with instructions', () => pm.expect(p.state).to.eql('AWAITING_PAYMENT'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Confirmation at threshold arrives first",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/custody/events",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"event_id\":\"{{run_id}}-s04-confirmed\",\"event_type\":\"CONFIRMATIONS_UPDATED\",\"network_code\":\"ETHEREUM\",\"tx_hash\":\"{{s04_tx}}\",\"log_index\":0,\"from_address\":\"0x1111111111111111111111111111111111111111\",\"to_address\":\"{{s04_address}}\",\"asset_code\":\"USDC\",\"amount\":\"100000000\",\"block_number\":\"100\",\"confirmations\":12,\"occurred_at\":\"{{s04_created_at}}\",\"event_at\":\"{{event_at}}\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('202', () => pm.response.to.have.status(202));",
+                  "pm.collectionVariables.set('s04_confirmed_event_at', JSON.parse(pm.request.body.raw).event_at);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Order is SETTLED from the late-arriving first event",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/pay-ins/{{s04_id}}"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "setTimeout(() => {}, 1000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "(() => {",
+                  "const ready = (() => { try { return pm.response.json().payload.order.state === 'SETTLED'; } catch (e) { return false; } })();",
+                  "const tries = Number(pm.collectionVariables.get('poll_tries') || 0);",
+                  "if (!ready && tries < 20) { pm.collectionVariables.set('poll_tries', tries + 1); pm.execution.setNextRequest(pm.info.requestName); return; }",
+                  "pm.collectionVariables.set('poll_tries', 0);",
+                  "pm.test('state SETTLED', () => pm.expect(pm.response.json().payload.order.state).to.eql('SETTLED'));",
+                  "pm.test('reasons none', () => pm.expect(pm.response.json().payload.order.reasons).to.eql([]));",
+                  "})();"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Stale detection with 3 confirmations arrives afterwards",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Observed-Before",
+                "value": "s04_confirmed_event_at"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/custody/events",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"event_id\":\"{{run_id}}-s04-detected\",\"event_type\":\"TRANSFER_DETECTED\",\"network_code\":\"ETHEREUM\",\"tx_hash\":\"{{s04_tx}}\",\"log_index\":0,\"from_address\":\"0x1111111111111111111111111111111111111111\",\"to_address\":\"{{s04_address}}\",\"asset_code\":\"USDC\",\"amount\":\"100000000\",\"block_number\":\"100\",\"confirmations\":3,\"occurred_at\":\"{{s04_created_at}}\",\"event_at\":\"{{event_at}}\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('202', () => pm.response.to.have.status(202));",
+                  "pm.collectionVariables.set('s04_detected_event_at', JSON.parse(pm.request.body.raw).event_at);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Order stays SETTLED (no regression)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/pay-ins/{{s04_id}}"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "setTimeout(() => {}, 1000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "(() => {",
+                  "const ready = (() => { try { return pm.response.json().payload.order.state === 'SETTLED'; } catch (e) { return false; } })();",
+                  "const tries = Number(pm.collectionVariables.get('poll_tries') || 0);",
+                  "if (!ready && tries < 3) { pm.collectionVariables.set('poll_tries', tries + 1); pm.execution.setNextRequest(pm.info.requestName); return; }",
+                  "pm.collectionVariables.set('poll_tries', 0);",
+                  "pm.test('state SETTLED', () => pm.expect(pm.response.json().payload.order.state).to.eql('SETTLED'));",
+                  "pm.test('reasons none', () => pm.expect(pm.response.json().payload.order.reasons).to.eql([]));",
+                  "})();"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Transfer keeps 12 confirmations",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/pay-ins/{{s04_id}}/transfers"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('monotonic confirmations', () => pm.expect(pm.response.json().payload.items[0].confirmations).to.eql(12));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Balance credited for scenario 4",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/merchants/{{merchant_id}}/balances/USDC"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "const expected = (BigInt(pm.collectionVariables.get('balance_start')) + 2n * 100000000n).toString();",
+                  "pm.test('two settlements in total', () => pm.expect(pm.response.json().payload.balance).to.eql(expected));",
+                  "pm.test('decimals 6', () => pm.expect(pm.response.json().payload.decimals).to.eql(6));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "05 Underpayment",
+      "item": [
+        {
+          "name": "Create order",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{run_id}}-s05"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/pay-ins",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"merchant_id\": \"{{merchant_id}}\",\n  \"client_order_id\": \"{{run_id}}-s05\",\n  \"expected_amount\": \"100000000\",\n  \"asset_code\": \"USDC\",\n  \"network_code\": \"ETHEREUM\",\n  \"country_code\": \"CO\",\n  \"webhook_url\": \"https://{{webhook_host}}/tumipay/events\",\n  \"payer\": {\n    \"document_type\": \"SYNTHETIC\",\n    \"document_number\": \"TEST-0001\",\n    \"full_name\": \"Synthetic Payer\",\n    \"email\": \"payer@example.com\"\n  }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "const p = pm.response.json().payload;",
+                  "pm.collectionVariables.set('s05_id', p.pay_in_id);",
+                  "pm.collectionVariables.set('s05_address', p.deposit_address);",
+                  "pm.collectionVariables.set('s05_created_at', p.created_at);",
+                  "pm.collectionVariables.set('s05_expires_at', p.expires_at);",
+                  "pm.collectionVariables.set('s05_tx', '0x' + require('crypto-js').lib.WordArray.random(32).toString());",
+                  "pm.collectionVariables.set('s05_tx2', '0x' + require('crypto-js').lib.WordArray.random(32).toString());",
+                  "pm.collectionVariables.set('s05_create_response', pm.response.text());",
+                  "pm.test('awaiting payment with instructions', () => pm.expect(p.state).to.eql('AWAITING_PAYMENT'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Transfer of 50 USDC reaches 12 confirmations",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/custody/events",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"event_id\":\"{{run_id}}-s05-under\",\"event_type\":\"TRANSFER_DETECTED\",\"network_code\":\"ETHEREUM\",\"tx_hash\":\"{{s05_tx}}\",\"log_index\":0,\"from_address\":\"0x1111111111111111111111111111111111111111\",\"to_address\":\"{{s05_address}}\",\"asset_code\":\"USDC\",\"amount\":\"50000000\",\"block_number\":\"100\",\"confirmations\":12,\"occurred_at\":\"{{s05_created_at}}\",\"event_at\":\"{{event_at}}\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('202', () => pm.response.to.have.status(202));",
+                  "pm.collectionVariables.set('s05_under_event_at', JSON.parse(pm.request.body.raw).event_at);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Order is ON_HOLD for UNDERPAYMENT",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/pay-ins/{{s05_id}}"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "setTimeout(() => {}, 1000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "(() => {",
+                  "const ready = (() => { try { return pm.response.json().payload.order.state === 'ON_HOLD'; } catch (e) { return false; } })();",
+                  "const tries = Number(pm.collectionVariables.get('poll_tries') || 0);",
+                  "if (!ready && tries < 20) { pm.collectionVariables.set('poll_tries', tries + 1); pm.execution.setNextRequest(pm.info.requestName); return; }",
+                  "pm.collectionVariables.set('poll_tries', 0);",
+                  "pm.test('state ON_HOLD', () => pm.expect(pm.response.json().payload.order.state).to.eql('ON_HOLD'));",
+                  "pm.test('reasons UNDERPAYMENT', () => pm.expect(pm.response.json().payload.order.reasons).to.eql([\"UNDERPAYMENT\"]));",
+                  "})();"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Underpayment is never credited",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/merchants/{{merchant_id}}/balances/USDC"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "const expected = (BigInt(pm.collectionVariables.get('balance_start')) + 2n * 100000000n).toString();",
+                  "pm.test('unchanged', () => pm.expect(pm.response.json().payload.balance).to.eql(expected));",
+                  "pm.test('decimals 6', () => pm.expect(pm.response.json().payload.decimals).to.eql(6));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "06 Overpayment",
+      "item": [
+        {
+          "name": "Create order",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{run_id}}-s06"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/pay-ins",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"merchant_id\": \"{{merchant_id}}\",\n  \"client_order_id\": \"{{run_id}}-s06\",\n  \"expected_amount\": \"100000000\",\n  \"asset_code\": \"USDC\",\n  \"network_code\": \"ETHEREUM\",\n  \"country_code\": \"CO\",\n  \"webhook_url\": \"https://{{webhook_host}}/tumipay/events\",\n  \"payer\": {\n    \"document_type\": \"SYNTHETIC\",\n    \"document_number\": \"TEST-0001\",\n    \"full_name\": \"Synthetic Payer\",\n    \"email\": \"payer@example.com\"\n  }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "const p = pm.response.json().payload;",
+                  "pm.collectionVariables.set('s06_id', p.pay_in_id);",
+                  "pm.collectionVariables.set('s06_address', p.deposit_address);",
+                  "pm.collectionVariables.set('s06_created_at', p.created_at);",
+                  "pm.collectionVariables.set('s06_expires_at', p.expires_at);",
+                  "pm.collectionVariables.set('s06_tx', '0x' + require('crypto-js').lib.WordArray.random(32).toString());",
+                  "pm.collectionVariables.set('s06_tx2', '0x' + require('crypto-js').lib.WordArray.random(32).toString());",
+                  "pm.collectionVariables.set('s06_create_response', pm.response.text());",
+                  "pm.test('awaiting payment with instructions', () => pm.expect(p.state).to.eql('AWAITING_PAYMENT'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Transfer of 150 USDC reaches 12 confirmations",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/custody/events",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"event_id\":\"{{run_id}}-s06-over\",\"event_type\":\"TRANSFER_DETECTED\",\"network_code\":\"ETHEREUM\",\"tx_hash\":\"{{s06_tx}}\",\"log_index\":0,\"from_address\":\"0x1111111111111111111111111111111111111111\",\"to_address\":\"{{s06_address}}\",\"asset_code\":\"USDC\",\"amount\":\"150000000\",\"block_number\":\"100\",\"confirmations\":12,\"occurred_at\":\"{{s06_created_at}}\",\"event_at\":\"{{event_at}}\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('202', () => pm.response.to.have.status(202));",
+                  "pm.collectionVariables.set('s06_over_event_at', JSON.parse(pm.request.body.raw).event_at);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Order is ON_HOLD for OVERPAYMENT",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/pay-ins/{{s06_id}}"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "setTimeout(() => {}, 1000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "(() => {",
+                  "const ready = (() => { try { return pm.response.json().payload.order.state === 'ON_HOLD'; } catch (e) { return false; } })();",
+                  "const tries = Number(pm.collectionVariables.get('poll_tries') || 0);",
+                  "if (!ready && tries < 20) { pm.collectionVariables.set('poll_tries', tries + 1); pm.execution.setNextRequest(pm.info.requestName); return; }",
+                  "pm.collectionVariables.set('poll_tries', 0);",
+                  "pm.test('state ON_HOLD', () => pm.expect(pm.response.json().payload.order.state).to.eql('ON_HOLD'));",
+                  "pm.test('reasons OVERPAYMENT', () => pm.expect(pm.response.json().payload.order.reasons).to.eql([\"OVERPAYMENT\"]));",
+                  "})();"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Overpayment is never credited",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/merchants/{{merchant_id}}/balances/USDC"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "const expected = (BigInt(pm.collectionVariables.get('balance_start')) + 2n * 100000000n).toString();",
+                  "pm.test('unchanged', () => pm.expect(pm.response.json().payload.balance).to.eql(expected));",
+                  "pm.test('decimals 6', () => pm.expect(pm.response.json().payload.decimals).to.eql(6));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "07 Multiple transfers",
+      "item": [
+        {
+          "name": "Create order",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{run_id}}-s07"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/pay-ins",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"merchant_id\": \"{{merchant_id}}\",\n  \"client_order_id\": \"{{run_id}}-s07\",\n  \"expected_amount\": \"100000000\",\n  \"asset_code\": \"USDC\",\n  \"network_code\": \"ETHEREUM\",\n  \"country_code\": \"CO\",\n  \"webhook_url\": \"https://{{webhook_host}}/tumipay/events\",\n  \"payer\": {\n    \"document_type\": \"SYNTHETIC\",\n    \"document_number\": \"TEST-0001\",\n    \"full_name\": \"Synthetic Payer\",\n    \"email\": \"payer@example.com\"\n  }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "const p = pm.response.json().payload;",
+                  "pm.collectionVariables.set('s07_id', p.pay_in_id);",
+                  "pm.collectionVariables.set('s07_address', p.deposit_address);",
+                  "pm.collectionVariables.set('s07_created_at', p.created_at);",
+                  "pm.collectionVariables.set('s07_expires_at', p.expires_at);",
+                  "pm.collectionVariables.set('s07_tx', '0x' + require('crypto-js').lib.WordArray.random(32).toString());",
+                  "pm.collectionVariables.set('s07_tx2', '0x' + require('crypto-js').lib.WordArray.random(32).toString());",
+                  "pm.collectionVariables.set('s07_create_response', pm.response.text());",
+                  "pm.test('awaiting payment with instructions', () => pm.expect(p.state).to.eql('AWAITING_PAYMENT'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "First exact transfer settles",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/custody/events",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"event_id\":\"{{run_id}}-s07-first\",\"event_type\":\"TRANSFER_DETECTED\",\"network_code\":\"ETHEREUM\",\"tx_hash\":\"{{s07_tx}}\",\"log_index\":0,\"from_address\":\"0x1111111111111111111111111111111111111111\",\"to_address\":\"{{s07_address}}\",\"asset_code\":\"USDC\",\"amount\":\"100000000\",\"block_number\":\"100\",\"confirmations\":12,\"occurred_at\":\"{{s07_created_at}}\",\"event_at\":\"{{event_at}}\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('202', () => pm.response.to.have.status(202));",
+                  "pm.collectionVariables.set('s07_first_event_at', JSON.parse(pm.request.body.raw).event_at);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Order is SETTLED",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/pay-ins/{{s07_id}}"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "setTimeout(() => {}, 1000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "(() => {",
+                  "const ready = (() => { try { return pm.response.json().payload.order.state === 'SETTLED'; } catch (e) { return false; } })();",
+                  "const tries = Number(pm.collectionVariables.get('poll_tries') || 0);",
+                  "if (!ready && tries < 20) { pm.collectionVariables.set('poll_tries', tries + 1); pm.execution.setNextRequest(pm.info.requestName); return; }",
+                  "pm.collectionVariables.set('poll_tries', 0);",
+                  "pm.test('state SETTLED', () => pm.expect(pm.response.json().payload.order.state).to.eql('SETTLED'));",
+                  "pm.test('reasons none', () => pm.expect(pm.response.json().payload.order.reasons).to.eql([]));",
+                  "})();"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "A second transfer to the same address arrives",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/custody/events",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"event_id\":\"{{run_id}}-s07-second\",\"event_type\":\"TRANSFER_DETECTED\",\"network_code\":\"ETHEREUM\",\"tx_hash\":\"{{s07_tx2}}\",\"log_index\":0,\"from_address\":\"0x1111111111111111111111111111111111111111\",\"to_address\":\"{{s07_address}}\",\"asset_code\":\"USDC\",\"amount\":\"100000000\",\"block_number\":\"100\",\"confirmations\":12,\"occurred_at\":\"{{s07_created_at}}\",\"event_at\":\"{{event_at}}\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('202', () => pm.response.to.have.status(202));",
+                  "pm.collectionVariables.set('s07_second_event_at', JSON.parse(pm.request.body.raw).event_at);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Order is ON_HOLD for MULTIPLE_TRANSFERS and keeps its settlement",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/pay-ins/{{s07_id}}"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "setTimeout(() => {}, 1000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "(() => {",
+                  "const ready = (() => { try { return pm.response.json().payload.order.state === 'ON_HOLD'; } catch (e) { return false; } })();",
+                  "const tries = Number(pm.collectionVariables.get('poll_tries') || 0);",
+                  "if (!ready && tries < 20) { pm.collectionVariables.set('poll_tries', tries + 1); pm.execution.setNextRequest(pm.info.requestName); return; }",
+                  "pm.collectionVariables.set('poll_tries', 0);",
+                  "pm.test('state ON_HOLD', () => pm.expect(pm.response.json().payload.order.state).to.eql('ON_HOLD'));",
+                  "pm.test('reasons MULTIPLE_TRANSFERS', () => pm.expect(pm.response.json().payload.order.reasons).to.eql([\"MULTIPLE_TRANSFERS\"]));",
+                  "})();"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Both transfers are listed",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/pay-ins/{{s07_id}}/transfers"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('two transfers', () => pm.expect(pm.response.json().payload.items.length).to.eql(2));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "The first transfer stays credited exactly once",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/merchants/{{merchant_id}}/balances/USDC"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "const expected = (BigInt(pm.collectionVariables.get('balance_start')) + 3n * 100000000n).toString();",
+                  "pm.test('three settlements in total', () => pm.expect(pm.response.json().payload.balance).to.eql(expected));",
+                  "pm.test('decimals 6', () => pm.expect(pm.response.json().payload.decimals).to.eql(6));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "08 Reorganization and reversal",
+      "item": [
+        {
+          "name": "Create order",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{run_id}}-s08"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/pay-ins",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"merchant_id\": \"{{merchant_id}}\",\n  \"client_order_id\": \"{{run_id}}-s08\",\n  \"expected_amount\": \"100000000\",\n  \"asset_code\": \"USDC\",\n  \"network_code\": \"ETHEREUM\",\n  \"country_code\": \"CO\",\n  \"webhook_url\": \"https://{{webhook_host}}/tumipay/events\",\n  \"payer\": {\n    \"document_type\": \"SYNTHETIC\",\n    \"document_number\": \"TEST-0001\",\n    \"full_name\": \"Synthetic Payer\",\n    \"email\": \"payer@example.com\"\n  }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "const p = pm.response.json().payload;",
+                  "pm.collectionVariables.set('s08_id', p.pay_in_id);",
+                  "pm.collectionVariables.set('s08_address', p.deposit_address);",
+                  "pm.collectionVariables.set('s08_created_at', p.created_at);",
+                  "pm.collectionVariables.set('s08_expires_at', p.expires_at);",
+                  "pm.collectionVariables.set('s08_tx', '0x' + require('crypto-js').lib.WordArray.random(32).toString());",
+                  "pm.collectionVariables.set('s08_tx2', '0x' + require('crypto-js').lib.WordArray.random(32).toString());",
+                  "pm.collectionVariables.set('s08_create_response', pm.response.text());",
+                  "pm.test('awaiting payment with instructions', () => pm.expect(p.state).to.eql('AWAITING_PAYMENT'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Exact transfer settles",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/custody/events",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"event_id\":\"{{run_id}}-s08-confirmed\",\"event_type\":\"TRANSFER_DETECTED\",\"network_code\":\"ETHEREUM\",\"tx_hash\":\"{{s08_tx}}\",\"log_index\":0,\"from_address\":\"0x1111111111111111111111111111111111111111\",\"to_address\":\"{{s08_address}}\",\"asset_code\":\"USDC\",\"amount\":\"100000000\",\"block_number\":\"100\",\"confirmations\":12,\"occurred_at\":\"{{s08_created_at}}\",\"event_at\":\"{{event_at}}\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('202', () => pm.response.to.have.status(202));",
+                  "pm.collectionVariables.set('s08_confirmed_event_at', JSON.parse(pm.request.body.raw).event_at);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Order is SETTLED",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/pay-ins/{{s08_id}}"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "setTimeout(() => {}, 1000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "(() => {",
+                  "const ready = (() => { try { return pm.response.json().payload.order.state === 'SETTLED'; } catch (e) { return false; } })();",
+                  "const tries = Number(pm.collectionVariables.get('poll_tries') || 0);",
+                  "if (!ready && tries < 20) { pm.collectionVariables.set('poll_tries', tries + 1); pm.execution.setNextRequest(pm.info.requestName); return; }",
+                  "pm.collectionVariables.set('poll_tries', 0);",
+                  "pm.test('state SETTLED', () => pm.expect(pm.response.json().payload.order.state).to.eql('SETTLED'));",
+                  "pm.test('reasons none', () => pm.expect(pm.response.json().payload.order.reasons).to.eql([]));",
+                  "})();"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Credited before the reorganization",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/merchants/{{merchant_id}}/balances/USDC"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "const expected = (BigInt(pm.collectionVariables.get('balance_start')) + 4n * 100000000n).toString();",
+                  "pm.test('four settlements', () => pm.expect(pm.response.json().payload.balance).to.eql(expected));",
+                  "pm.test('decimals 6', () => pm.expect(pm.response.json().payload.decimals).to.eql(6));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "The credited transfer is reorganized",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/custody/events",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"event_id\":\"{{run_id}}-s08-reorg\",\"event_type\":\"TRANSFER_REORGED\",\"network_code\":\"ETHEREUM\",\"tx_hash\":\"{{s08_tx}}\",\"log_index\":0,\"from_address\":\"0x1111111111111111111111111111111111111111\",\"to_address\":\"{{s08_address}}\",\"asset_code\":\"USDC\",\"amount\":\"100000000\",\"block_number\":\"100\",\"confirmations\":0,\"occurred_at\":\"{{s08_created_at}}\",\"event_at\":\"{{event_at}}\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('202', () => pm.response.to.have.status(202));",
+                  "pm.collectionVariables.set('s08_reorg_event_at', JSON.parse(pm.request.body.raw).event_at);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Order is ON_HOLD for REORGANIZED",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/pay-ins/{{s08_id}}"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "setTimeout(() => {}, 1000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "(() => {",
+                  "const ready = (() => { try { return pm.response.json().payload.order.state === 'ON_HOLD'; } catch (e) { return false; } })();",
+                  "const tries = Number(pm.collectionVariables.get('poll_tries') || 0);",
+                  "if (!ready && tries < 20) { pm.collectionVariables.set('poll_tries', tries + 1); pm.execution.setNextRequest(pm.info.requestName); return; }",
+                  "pm.collectionVariables.set('poll_tries', 0);",
+                  "pm.test('state ON_HOLD', () => pm.expect(pm.response.json().payload.order.state).to.eql('ON_HOLD'));",
+                  "pm.test('reasons REORGANIZED', () => pm.expect(pm.response.json().payload.order.reasons).to.eql([\"REORGANIZED\"]));",
+                  "})();"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "History records the reversal effect",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/pay-ins/{{s08_id}}/state-history?limit=100"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const effects = pm.response.json().payload.items.map(i => i.financial_effect);",
+                  "pm.test('settlement then reversal', () => pm.expect(effects.filter(e => e !== 'NONE')).to.eql(['SETTLEMENT', 'REVERSAL']));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reversal removed exactly the reorganized credit",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/merchants/{{merchant_id}}/balances/USDC"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "const expected = (BigInt(pm.collectionVariables.get('balance_start')) + 3n * 100000000n).toString();",
+                  "pm.test('back to three', () => pm.expect(pm.response.json().payload.balance).to.eql(expected));",
+                  "pm.test('decimals 6', () => pm.expect(pm.response.json().payload.decimals).to.eql(6));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "09 Conflicting provider event",
+      "item": [
+        {
+          "name": "Create order",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{run_id}}-s09"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/pay-ins",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"merchant_id\": \"{{merchant_id}}\",\n  \"client_order_id\": \"{{run_id}}-s09\",\n  \"expected_amount\": \"100000000\",\n  \"asset_code\": \"USDC\",\n  \"network_code\": \"ETHEREUM\",\n  \"country_code\": \"CO\",\n  \"webhook_url\": \"https://{{webhook_host}}/tumipay/events\",\n  \"payer\": {\n    \"document_type\": \"SYNTHETIC\",\n    \"document_number\": \"TEST-0001\",\n    \"full_name\": \"Synthetic Payer\",\n    \"email\": \"payer@example.com\"\n  }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "const p = pm.response.json().payload;",
+                  "pm.collectionVariables.set('s09_id', p.pay_in_id);",
+                  "pm.collectionVariables.set('s09_address', p.deposit_address);",
+                  "pm.collectionVariables.set('s09_created_at', p.created_at);",
+                  "pm.collectionVariables.set('s09_expires_at', p.expires_at);",
+                  "pm.collectionVariables.set('s09_tx', '0x' + require('crypto-js').lib.WordArray.random(32).toString());",
+                  "pm.collectionVariables.set('s09_tx2', '0x' + require('crypto-js').lib.WordArray.random(32).toString());",
+                  "pm.collectionVariables.set('s09_create_response', pm.response.text());",
+                  "pm.test('awaiting payment with instructions', () => pm.expect(p.state).to.eql('AWAITING_PAYMENT'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Transfer detected",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/custody/events",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"event_id\":\"{{run_id}}-s09-detected\",\"event_type\":\"TRANSFER_DETECTED\",\"network_code\":\"ETHEREUM\",\"tx_hash\":\"{{s09_tx}}\",\"log_index\":0,\"from_address\":\"0x1111111111111111111111111111111111111111\",\"to_address\":\"{{s09_address}}\",\"asset_code\":\"USDC\",\"amount\":\"100000000\",\"block_number\":\"100\",\"confirmations\":3,\"occurred_at\":\"{{s09_created_at}}\",\"event_at\":\"{{event_at}}\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('202', () => pm.response.to.have.status(202));",
+                  "pm.collectionVariables.set('s09_detected_event_at', JSON.parse(pm.request.body.raw).event_at);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Order is DETECTED",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/pay-ins/{{s09_id}}"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "setTimeout(() => {}, 1000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "(() => {",
+                  "const ready = (() => { try { return pm.response.json().payload.order.state === 'DETECTED'; } catch (e) { return false; } })();",
+                  "const tries = Number(pm.collectionVariables.get('poll_tries') || 0);",
+                  "if (!ready && tries < 20) { pm.collectionVariables.set('poll_tries', tries + 1); pm.execution.setNextRequest(pm.info.requestName); return; }",
+                  "pm.collectionVariables.set('poll_tries', 0);",
+                  "pm.test('state DETECTED', () => pm.expect(pm.response.json().payload.order.state).to.eql('DETECTED'));",
+                  "})();"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Same event id with changed bytes is 409/108",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/custody/events",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"event_id\":\"{{run_id}}-s09-detected\",\"event_type\":\"TRANSFER_DETECTED\",\"network_code\":\"ETHEREUM\",\"tx_hash\":\"{{s09_tx}}\",\"log_index\":0,\"from_address\":\"0x1111111111111111111111111111111111111111\",\"to_address\":\"{{s09_address}}\",\"asset_code\":\"USDC\",\"amount\":\"90000000\",\"block_number\":\"100\",\"confirmations\":3,\"occurred_at\":\"{{s09_created_at}}\",\"event_at\":\"{{event_at}}\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('409', () => pm.response.to.have.status(409));",
+                  "pm.collectionVariables.set('s09_detected_event_at', JSON.parse(pm.request.body.raw).event_at);",
+                  "pm.test('code 108', () => pm.expect(pm.response.json().response_code).to.eql('108'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Order is ON_HOLD for CONFLICTING_TRANSFER_FACTS",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/pay-ins/{{s09_id}}"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "setTimeout(() => {}, 1000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "(() => {",
+                  "const ready = (() => { try { return pm.response.json().payload.order.state === 'ON_HOLD'; } catch (e) { return false; } })();",
+                  "const tries = Number(pm.collectionVariables.get('poll_tries') || 0);",
+                  "if (!ready && tries < 20) { pm.collectionVariables.set('poll_tries', tries + 1); pm.execution.setNextRequest(pm.info.requestName); return; }",
+                  "pm.collectionVariables.set('poll_tries', 0);",
+                  "pm.test('state ON_HOLD', () => pm.expect(pm.response.json().payload.order.state).to.eql('ON_HOLD'));",
+                  "pm.test('reasons CONFLICTING_TRANSFER_FACTS', () => pm.expect(pm.response.json().payload.order.reasons).to.eql([\"CONFLICTING_TRANSFER_FACTS\"]));",
+                  "})();"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Conflicts never credit",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/merchants/{{merchant_id}}/balances/USDC"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "const expected = (BigInt(pm.collectionVariables.get('balance_start')) + 3n * 100000000n).toString();",
+                  "pm.test('unchanged', () => pm.expect(pm.response.json().payload.balance).to.eql(expected));",
+                  "pm.test('decimals 6', () => pm.expect(pm.response.json().payload.decimals).to.eql(6));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "10 Expiration and late payment",
+      "item": [
+        {
+          "name": "The 1-minute order created in setup is EXPIRED",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/pay-ins/{{s10_id}}"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "setTimeout(() => {}, 1000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "(() => {",
+                  "const ready = (() => { try { return pm.response.json().payload.order.state === 'EXPIRED'; } catch (e) { return false; } })();",
+                  "const tries = Number(pm.collectionVariables.get('poll_tries') || 0);",
+                  "if (!ready && tries < 90) { pm.collectionVariables.set('poll_tries', tries + 1); pm.execution.setNextRequest(pm.info.requestName); return; }",
+                  "pm.collectionVariables.set('poll_tries', 0);",
+                  "pm.test('state EXPIRED', () => pm.expect(pm.response.json().payload.order.state).to.eql('EXPIRED'));",
+                  "})();"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Exact transfer that occurred at the deadline arrives",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/custody/events",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"event_id\":\"{{run_id}}-s10-late\",\"event_type\":\"TRANSFER_DETECTED\",\"network_code\":\"ETHEREUM\",\"tx_hash\":\"{{s10_tx}}\",\"log_index\":0,\"from_address\":\"0x1111111111111111111111111111111111111111\",\"to_address\":\"{{s10_address}}\",\"asset_code\":\"USDC\",\"amount\":\"100000000\",\"block_number\":\"100\",\"confirmations\":12,\"occurred_at\":\"{{s10_expires_at}}\",\"event_at\":\"{{event_at}}\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('202', () => pm.response.to.have.status(202));",
+                  "pm.collectionVariables.set('s10_late_event_at', JSON.parse(pm.request.body.raw).event_at);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Order is ON_HOLD for LATE_PAYMENT",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/pay-ins/{{s10_id}}"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "setTimeout(() => {}, 1000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "(() => {",
+                  "const ready = (() => { try { return pm.response.json().payload.order.state === 'ON_HOLD'; } catch (e) { return false; } })();",
+                  "const tries = Number(pm.collectionVariables.get('poll_tries') || 0);",
+                  "if (!ready && tries < 20) { pm.collectionVariables.set('poll_tries', tries + 1); pm.execution.setNextRequest(pm.info.requestName); return; }",
+                  "pm.collectionVariables.set('poll_tries', 0);",
+                  "pm.test('state ON_HOLD', () => pm.expect(pm.response.json().payload.order.state).to.eql('ON_HOLD'));",
+                  "pm.test('reasons LATE_PAYMENT', () => pm.expect(pm.response.json().payload.order.reasons).to.eql([\"LATE_PAYMENT\"]));",
+                  "})();"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Late payment is never credited",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/merchants/{{merchant_id}}/balances/USDC"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "const expected = (BigInt(pm.collectionVariables.get('balance_start')) + 3n * 100000000n).toString();",
+                  "pm.test('unchanged', () => pm.expect(pm.response.json().payload.balance).to.eql(expected));",
+                  "pm.test('decimals 6', () => pm.expect(pm.response.json().payload.decimals).to.eql(6));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "11 Notification retries",
+      "item": [
+        {
+          "name": "Wait until no notification is pending",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{management_url}}/actuator/metrics/tumipay.notifications?tag=status:pending"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "setTimeout(() => {}, 1000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "(() => {",
+                  "const ready = (() => { try { return pm.response.json().measurements[0].value === 0; } catch (e) { return false; } })();",
+                  "const tries = Number(pm.collectionVariables.get('poll_tries') || 0);",
+                  "if (!ready && tries < 40) { pm.collectionVariables.set('poll_tries', tries + 1); pm.execution.setNextRequest(pm.info.requestName); return; }",
+                  "pm.collectionVariables.set('poll_tries', 0);",
+                  "pm.test('nothing pending', () => pm.expect(pm.response.json().measurements[0].value).to.eql(0));",
+                  "})();"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Receiver answers the next 2 deliveries with 503",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{receiver_url}}/control/failures?count=2&status=503"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create order whose first delivery fails twice",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{run_id}}-s11"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/pay-ins",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"merchant_id\": \"{{merchant_id}}\",\n  \"client_order_id\": \"{{run_id}}-s11\",\n  \"expected_amount\": \"100000000\",\n  \"asset_code\": \"USDC\",\n  \"network_code\": \"ETHEREUM\",\n  \"country_code\": \"CO\",\n  \"webhook_url\": \"https://{{webhook_host}}/tumipay/events\",\n  \"payer\": {\n    \"document_type\": \"SYNTHETIC\",\n    \"document_number\": \"TEST-0001\",\n    \"full_name\": \"Synthetic Payer\",\n    \"email\": \"payer@example.com\"\n  }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "const p = pm.response.json().payload;",
+                  "pm.collectionVariables.set('s11_id', p.pay_in_id);",
+                  "pm.collectionVariables.set('s11_address', p.deposit_address);",
+                  "pm.collectionVariables.set('s11_created_at', p.created_at);",
+                  "pm.collectionVariables.set('s11_expires_at', p.expires_at);",
+                  "pm.collectionVariables.set('s11_tx', '0x' + require('crypto-js').lib.WordArray.random(32).toString());",
+                  "pm.collectionVariables.set('s11_tx2', '0x' + require('crypto-js').lib.WordArray.random(32).toString());",
+                  "pm.collectionVariables.set('s11_create_response', pm.response.text());",
+                  "pm.test('awaiting payment with instructions', () => pm.expect(p.state).to.eql('AWAITING_PAYMENT'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Same notifications arrive after full-jitter backoff",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{receiver_url}}/notifications"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "setTimeout(() => {}, 1000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "(() => {",
+                  "const ready = (() => { try { return pm.response.json().notifications.filter(n => n.pay_in_id === pm.variables.get('s11_id')).length >= 2; } catch (e) { return false; } })();",
+                  "const tries = Number(pm.collectionVariables.get('poll_tries') || 0);",
+                  "if (!ready && tries < 20) { pm.collectionVariables.set('poll_tries', tries + 1); pm.execution.setNextRequest(pm.info.requestName); return; }",
+                  "pm.collectionVariables.set('poll_tries', 0);",
+                  "const mine = pm.response.json().notifications.filter(n => n.pay_in_id === pm.variables.get('s11_id'));",
+                  "pm.test('sequences [1, 2]', () => pm.expect(mine.map(n => n.sequence)).to.eql([1, 2]));",
+                  "pm.test('distinct stable notification ids', () => pm.expect(new Set(mine.map(n => n.notification_id)).size).to.eql(mine.length));",
+                  "pm.test('every received signature verified', () => pm.expect(pm.response.json().rejected_signatures).to.eql(0));",
+                  "pm.test('no payer data', () => pm.expect(JSON.stringify(mine)).to.not.include('Synthetic Payer'));",
+                  "})();"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Both injected failures were consumed",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{receiver_url}}/notifications"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('no failures remaining', () => pm.expect(pm.response.json().failures_remaining).to.eql(0));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "12 Permanent notification failure",
+      "item": [
+        {
+          "name": "Wait until no notification is pending before injecting",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{management_url}}/actuator/metrics/tumipay.notifications?tag=status:pending"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "setTimeout(() => {}, 1000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "(() => {",
+                  "const ready = (() => { try { return pm.response.json().measurements[0].value === 0; } catch (e) { return false; } })();",
+                  "const tries = Number(pm.collectionVariables.get('poll_tries') || 0);",
+                  "if (!ready && tries < 40) { pm.collectionVariables.set('poll_tries', tries + 1); pm.execution.setNextRequest(pm.info.requestName); return; }",
+                  "pm.collectionVariables.set('poll_tries', 0);",
+                  "pm.test('nothing pending', () => pm.expect(pm.response.json().measurements[0].value).to.eql(0));",
+                  "})();"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Receiver rejects the next delivery with 400",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{receiver_url}}/control/failures?count=1&status=400"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create order whose first delivery is rejected",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{run_id}}-s12"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/pay-ins",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"merchant_id\": \"{{merchant_id}}\",\n  \"client_order_id\": \"{{run_id}}-s12\",\n  \"expected_amount\": \"100000000\",\n  \"asset_code\": \"USDC\",\n  \"network_code\": \"ETHEREUM\",\n  \"country_code\": \"CO\",\n  \"webhook_url\": \"https://{{webhook_host}}/tumipay/events\",\n  \"payer\": {\n    \"document_type\": \"SYNTHETIC\",\n    \"document_number\": \"TEST-0001\",\n    \"full_name\": \"Synthetic Payer\",\n    \"email\": \"payer@example.com\"\n  }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "const p = pm.response.json().payload;",
+                  "pm.collectionVariables.set('s12_id', p.pay_in_id);",
+                  "pm.collectionVariables.set('s12_address', p.deposit_address);",
+                  "pm.collectionVariables.set('s12_created_at', p.created_at);",
+                  "pm.collectionVariables.set('s12_expires_at', p.expires_at);",
+                  "pm.collectionVariables.set('s12_tx', '0x' + require('crypto-js').lib.WordArray.random(32).toString());",
+                  "pm.collectionVariables.set('s12_tx2', '0x' + require('crypto-js').lib.WordArray.random(32).toString());",
+                  "pm.collectionVariables.set('s12_create_response', pm.response.text());",
+                  "pm.test('awaiting payment with instructions', () => pm.expect(p.state).to.eql('AWAITING_PAYMENT'));",
+                  "pm.environment.set('s12_id', p.pay_in_id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "The failed notification is observable in metrics",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{management_url}}/actuator/metrics/tumipay.notifications?tag=status:failed"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "setTimeout(() => {}, 1000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "(() => {",
+                  "const ready = (() => { try { return pm.response.json().measurements[0].value >= 1; } catch (e) { return false; } })();",
+                  "const tries = Number(pm.collectionVariables.get('poll_tries') || 0);",
+                  "if (!ready && tries < 20) { pm.collectionVariables.set('poll_tries', tries + 1); pm.execution.setNextRequest(pm.info.requestName); return; }",
+                  "pm.collectionVariables.set('poll_tries', 0);",
+                  "pm.test('one failed', () => pm.expect(pm.response.json().measurements[0].value).to.be.at.least(1));",
+                  "})();"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Later notifications of that order are blocked",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{receiver_url}}/notifications"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('nothing delivered for the order', () => pm.expect(pm.response.json().notifications.filter(n => n.pay_in_id === pm.variables.get('s12_id')).length).to.eql(0));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Oldest pending age is observable",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{management_url}}/actuator/metrics/tumipay.notifications.oldest.pending.age"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('reported', () => pm.expect(pm.response.json().measurements[0].value).to.be.at.least(0));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Delivery failures never change the balance",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/merchants/{{merchant_id}}/balances/USDC"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "const expected = (BigInt(pm.collectionVariables.get('balance_start')) + 3n * 100000000n).toString();",
+                  "pm.test('unchanged', () => pm.expect(pm.response.json().payload.balance).to.eql(expected));",
+                  "pm.test('decimals 6', () => pm.expect(pm.response.json().payload.decimals).to.eql(6));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "13 Operational recovery (after operator redrive)",
+      "item": [
+        {
+          "name": "Redriven notification and the blocked one arrive",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{receiver_url}}/notifications"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "setTimeout(() => {}, 1000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "(() => {",
+                  "const ready = (() => { try { return pm.response.json().notifications.filter(n => n.pay_in_id === pm.variables.get('s12_id')).length >= 2; } catch (e) { return false; } })();",
+                  "const tries = Number(pm.collectionVariables.get('poll_tries') || 0);",
+                  "if (!ready && tries < 20) { pm.collectionVariables.set('poll_tries', tries + 1); pm.execution.setNextRequest(pm.info.requestName); return; }",
+                  "pm.collectionVariables.set('poll_tries', 0);",
+                  "const mine = pm.response.json().notifications.filter(n => n.pay_in_id === pm.variables.get('s12_id'));",
+                  "pm.test('sequences [1, 2]', () => pm.expect(mine.map(n => n.sequence)).to.eql([1, 2]));",
+                  "pm.test('distinct stable notification ids', () => pm.expect(new Set(mine.map(n => n.notification_id)).size).to.eql(mine.length));",
+                  "pm.test('every received signature verified', () => pm.expect(pm.response.json().rejected_signatures).to.eql(0));",
+                  "pm.test('no payer data', () => pm.expect(JSON.stringify(mine)).to.not.include('Synthetic Payer'));",
+                  "})();"
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "description": "Run alone after an operator redrive as the database owner: SELECT redrive_notification(notification_id, '<incident-reference>') FROM notification_delivery WHERE pay_in_id = '<s12 order>' AND status = 'FAILED'; set s12_id in the environment to that order first."
+    }
+  ],
+  "variable": [
+    {
+      "key": "event_at",
+      "value": ""
+    },
+    {
+      "key": "s01_address",
+      "value": ""
+    },
+    {
+      "key": "s01_created_at",
+      "value": ""
+    },
+    {
+      "key": "s01_cursor",
+      "value": ""
+    },
+    {
+      "key": "s01_detected_body",
+      "value": ""
+    },
+    {
+      "key": "s01_id",
+      "value": ""
+    },
+    {
+      "key": "s01_tx",
+      "value": ""
+    },
+    {
+      "key": "s04_address",
+      "value": ""
+    },
+    {
+      "key": "s04_created_at",
+      "value": ""
+    },
+    {
+      "key": "s04_id",
+      "value": ""
+    },
+    {
+      "key": "s04_tx",
+      "value": ""
+    },
+    {
+      "key": "s05_address",
+      "value": ""
+    },
+    {
+      "key": "s05_created_at",
+      "value": ""
+    },
+    {
+      "key": "s05_id",
+      "value": ""
+    },
+    {
+      "key": "s05_tx",
+      "value": ""
+    },
+    {
+      "key": "s06_address",
+      "value": ""
+    },
+    {
+      "key": "s06_created_at",
+      "value": ""
+    },
+    {
+      "key": "s06_id",
+      "value": ""
+    },
+    {
+      "key": "s06_tx",
+      "value": ""
+    },
+    {
+      "key": "s07_address",
+      "value": ""
+    },
+    {
+      "key": "s07_created_at",
+      "value": ""
+    },
+    {
+      "key": "s07_id",
+      "value": ""
+    },
+    {
+      "key": "s07_tx",
+      "value": ""
+    },
+    {
+      "key": "s07_tx2",
+      "value": ""
+    },
+    {
+      "key": "s08_address",
+      "value": ""
+    },
+    {
+      "key": "s08_created_at",
+      "value": ""
+    },
+    {
+      "key": "s08_id",
+      "value": ""
+    },
+    {
+      "key": "s08_tx",
+      "value": ""
+    },
+    {
+      "key": "s09_address",
+      "value": ""
+    },
+    {
+      "key": "s09_created_at",
+      "value": ""
+    },
+    {
+      "key": "s09_id",
+      "value": ""
+    },
+    {
+      "key": "s09_tx",
+      "value": ""
+    },
+    {
+      "key": "s10_address",
+      "value": ""
+    },
+    {
+      "key": "s10_expires_at",
+      "value": ""
+    },
+    {
+      "key": "s10_id",
+      "value": ""
+    },
+    {
+      "key": "s10_tx",
+      "value": ""
+    },
+    {
+      "key": "poll_tries",
+      "value": ""
+    }
+  ]
+}

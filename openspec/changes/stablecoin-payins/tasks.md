@@ -44,5 +44,5 @@
 - [ ] 8.4 Execute clean-environment verification, final requirement/test audit and public defense/AI-disclosure/quality reports (P09).
 ## 9. Delivery — dependent on 8
 - [x] 9.1 Apply patch-level security updates for vulnerable Boot-managed runtime libraries found by a local dependency scan; record remaining advisories.
-- [ ] 9.2 Publish the executable Postman collection, synthetic environment and Newman runner under postman/.
+- [x] 9.2 Publish the executable Postman collection, synthetic environment and Newman runner under postman/.
 - [ ] 9.3 Publish the onboarding README, sanitized persistent agent instructions and AI usage log; align the CI artifact check.
