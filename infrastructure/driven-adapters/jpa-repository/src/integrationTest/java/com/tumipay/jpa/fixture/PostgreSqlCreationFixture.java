@@ -30,6 +30,7 @@ import jakarta.persistence.EntityManagerFactory;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
+import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -82,11 +83,18 @@ public final class PostgreSqlCreationFixture implements AutoCloseable {
                     "postgres:17.12-bookworm@sha256:d37cf83f425854e3332fe14def56d7f1562ee512fe7b7888b9754e3b62d32a85")
                 .asCompatibleSubstituteFor("postgres"));
     postgres.start();
-    owner = dataSource(false);
-    try (Connection connection = owner.getConnection();
+    try (Connection connection =
+            DriverManager.getConnection(
+                postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
         Statement statement = connection.createStatement()) {
-      statement.execute("CREATE ROLE tumipay_runtime NOLOGIN");
+      statement.execute(
+          """
+          CREATE ROLE tumipay_runtime NOLOGIN;
+            CREATE ROLE tumipay_migration NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
+            ALTER SCHEMA public OWNER TO tumipay_migration
+          """);
     }
+    owner = dataSource(false);
     Flyway.configure().dataSource(owner).cleanDisabled(true).load().migrate();
     runtime = dataSource(true);
     LocalContainerEntityManagerFactoryBean bean = new LocalContainerEntityManagerFactoryBean();
@@ -279,9 +287,8 @@ public final class PostgreSqlCreationFixture implements AutoCloseable {
     config.setUsername(postgres.getUsername());
     config.setPassword(postgres.getPassword());
     config.setMaximumPoolSize(6);
-    if (runtimeRole) {
-      config.setConnectionInitSql("SET ROLE tumipay_runtime");
-    }
+    config.setConnectionInitSql(
+        runtimeRole ? "SET ROLE tumipay_runtime" : "SET ROLE tumipay_migration");
     return new HikariDataSource(config);
   }
 

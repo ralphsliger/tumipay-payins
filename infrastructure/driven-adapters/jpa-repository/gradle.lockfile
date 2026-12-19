@@ -3,12 +3,12 @@
 # This file is expected to be part of source control.
 ch.qos.logback:logback-classic:1.5.34=compileClasspath,integrationTestCompileClasspath,integrationTestRuntimeClasspath
 ch.qos.logback:logback-core:1.5.34=compileClasspath,integrationTestCompileClasspath,integrationTestRuntimeClasspath
-com.fasterxml.jackson.core:jackson-annotations:2.21=compileClasspath,integrationTestCompileClasspath,integrationTestRuntimeClasspath
-com.fasterxml.jackson.core:jackson-core:2.21.4=compileClasspath,integrationTestCompileClasspath,integrationTestRuntimeClasspath
-com.fasterxml.jackson.core:jackson-databind:2.21.4=compileClasspath,integrationTestCompileClasspath,integrationTestRuntimeClasspath
-com.fasterxml.jackson.dataformat:jackson-dataformat-toml:2.21.4=compileClasspath,integrationTestCompileClasspath,integrationTestRuntimeClasspath
-com.fasterxml.jackson.datatype:jackson-datatype-jsr310:2.21.4=compileClasspath,integrationTestCompileClasspath,integrationTestRuntimeClasspath
-com.fasterxml.jackson:jackson-bom:2.21.4=compileClasspath,integrationTestCompileClasspath,integrationTestRuntimeClasspath
+com.fasterxml.jackson.core:jackson-annotations:2.21=integrationTestCompileClasspath,integrationTestRuntimeClasspath
+com.fasterxml.jackson.core:jackson-core:2.21.4=integrationTestCompileClasspath,integrationTestRuntimeClasspath
+com.fasterxml.jackson.core:jackson-databind:2.21.4=integrationTestCompileClasspath,integrationTestRuntimeClasspath
+com.fasterxml.jackson.dataformat:jackson-dataformat-toml:2.21.4=integrationTestCompileClasspath,integrationTestRuntimeClasspath
+com.fasterxml.jackson.datatype:jackson-datatype-jsr310:2.21.4=integrationTestCompileClasspath,integrationTestRuntimeClasspath
+com.fasterxml.jackson:jackson-bom:2.21.4=integrationTestCompileClasspath,integrationTestRuntimeClasspath
 com.fasterxml:classmate:1.7.3=integrationTestRuntimeClasspath
 com.github.docker-java:docker-java-api:3.4.2=integrationTestCompileClasspath,integrationTestRuntimeClasspath
 com.github.docker-java:docker-java-transport-zerodep:3.4.2=integrationTestCompileClasspath,integrationTestRuntimeClasspath
@@ -70,7 +70,7 @@ org.codehaus.plexus:plexus-component-annotations:2.1.0=checkstyle
 org.codehaus.plexus:plexus-container-default:2.1.0=checkstyle
 org.codehaus.plexus:plexus-utils:3.3.0=checkstyle
 org.eclipse.angus:angus-activation:2.0.3=integrationTestRuntimeClasspath
-org.flywaydb:flyway-core:11.7.2=compileClasspath,integrationTestCompileClasspath,integrationTestRuntimeClasspath
+org.flywaydb:flyway-core:11.7.2=integrationTestCompileClasspath,integrationTestRuntimeClasspath
 org.flywaydb:flyway-database-postgresql:11.7.2=integrationTestRuntimeClasspath
 org.glassfish.jaxb:jaxb-core:4.0.9=integrationTestRuntimeClasspath
 org.glassfish.jaxb:jaxb-runtime:4.0.9=integrationTestRuntimeClasspath

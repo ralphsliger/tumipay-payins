@@ -20,10 +20,6 @@ spring:
       minimum-idle: 1
       connection-timeout: 3000
       validation-timeout: 1000
-  flyway:
-    user: ${DATABASE_MIGRATION_USERNAME}
-    password: ${DATABASE_MIGRATION_PASSWORD}
-    clean-disabled: true
   jpa:
     open-in-view: false
     hibernate:
@@ -31,6 +27,8 @@ spring:
   jackson:
     property-naming-strategy: SNAKE_CASE
 management:
+  server:
+    port: ${MANAGEMENT_PORT:8081}
   endpoints:
     web:
       exposure:

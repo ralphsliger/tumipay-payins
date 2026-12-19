@@ -11,6 +11,7 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import java.math.BigInteger;
 import java.sql.Connection;
+import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -19,6 +20,8 @@ import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.data.jpa.repository.support.JpaRepositoryFactory;
 import org.springframework.orm.jpa.JpaTransactionManager;
 import org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean;
@@ -49,11 +52,18 @@ class PostgreSqlFoundationIntegrationTest {
 
   @BeforeAll
   static void migrateAndWireOnlyPersistenceInfrastructure() throws SQLException {
-    ownerDataSource = dataSource(false);
-    try (Connection connection = ownerDataSource.getConnection();
+    try (Connection connection =
+            DriverManager.getConnection(
+                POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
         Statement statement = connection.createStatement()) {
-      statement.execute("CREATE ROLE tumipay_runtime NOLOGIN");
+      statement.execute(
+          """
+          CREATE ROLE tumipay_runtime NOLOGIN;
+          CREATE ROLE tumipay_migration NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
+          ALTER SCHEMA public OWNER TO tumipay_migration
+          """);
     }
+    ownerDataSource = dataSource(false);
     flyway = Flyway.configure().dataSource(ownerDataSource).cleanDisabled(true).load();
     flyway.migrate();
     runtimeDataSource = dataSource(true);
@@ -165,15 +175,52 @@ class PostgreSqlFoundationIntegrationTest {
     }
   }
 
+  @Test
+  void migrationsOwnTheSchemaWithoutSuperuserPrivileges() throws SQLException {
+    assertThat(
+            countRows(
+                """
+                SELECT count(*) FROM pg_roles
+                WHERE rolname = current_user AND NOT rolsuper AND NOT rolcreaterole
+                  AND NOT rolbypassrls
+                """))
+        .isEqualTo(1);
+    assertThat(
+            countRows(
+                """
+                SELECT count(*) FROM pg_tables
+                WHERE schemaname = 'public' AND tableowner <> 'tumipay_migration'
+                """))
+        .isZero();
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "ALTER TABLE journal_entry DISABLE TRIGGER ALL",
+        "TRUNCATE journal_entry CASCADE",
+        "UPDATE ledger_posting SET amount = 1",
+        "DELETE FROM state_history",
+        "DROP TABLE ledger_posting"
+      })
+  void runtimeRoleCannotBypassFinancialProtections(String attack) throws SQLException {
+    try (Connection connection = runtimeDataSource.getConnection();
+        Statement statement = connection.createStatement()) {
+      assertThatThrownBy(() -> statement.execute(attack))
+          .isInstanceOf(SQLException.class)
+          .extracting(error -> ((SQLException) error).getSQLState())
+          .isEqualTo("42501");
+    }
+  }
+
   private static HikariDataSource dataSource(boolean runtimeRole) {
     HikariConfig configuration = new HikariConfig();
     configuration.setJdbcUrl(POSTGRES.getJdbcUrl());
     configuration.setUsername(POSTGRES.getUsername());
     configuration.setPassword(POSTGRES.getPassword());
     configuration.setMaximumPoolSize(3);
-    if (runtimeRole) {
-      configuration.setConnectionInitSql("SET ROLE tumipay_runtime");
-    }
+    configuration.setConnectionInitSql(
+        runtimeRole ? "SET ROLE tumipay_runtime" : "SET ROLE tumipay_migration");
     return new HikariDataSource(configuration);
   }
 

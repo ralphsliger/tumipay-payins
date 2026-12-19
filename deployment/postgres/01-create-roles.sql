@@ -1,0 +1,12 @@
+\set ON_ERROR_STOP on
+\getenv runtime_password DATABASE_PASSWORD
+\getenv migration_user DATABASE_MIGRATION_USERNAME
+\getenv migration_password DATABASE_MIGRATION_PASSWORD
+\getenv database POSTGRES_DB
+CREATE ROLE tumipay_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS
+    PASSWORD :'runtime_password';
+CREATE ROLE :"migration_user" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS
+    PASSWORD :'migration_password';
+ALTER DATABASE :"database" OWNER TO :"migration_user";
+ALTER SCHEMA public OWNER TO :"migration_user";
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
