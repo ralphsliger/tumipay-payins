@@ -59,7 +59,7 @@ class DispatchNotificationsUseCaseTest {
   void deliversClaimedNotificationsUntilNoneAreDue() {
     NotificationDelivery first = delivery(1, 1);
     when(deliveries.exhaustAbandoned(3, NOW, 2)).thenReturn(List.of());
-    when(deliveries.claimNext(NOW, LEASE)).thenReturn(Optional.of(first), Optional.empty());
+    when(deliveries.claimNext(NOW, LEASE, 3)).thenReturn(Optional.of(first), Optional.empty());
     when(sender.send(first)).thenReturn(DeliveryResult.ofStatus(200));
     when(deliveries.complete(completion.capture())).thenReturn(true);
 
@@ -76,7 +76,7 @@ class DispatchNotificationsUseCaseTest {
     NotificationDelivery first = delivery(1, 1);
     NotificationDelivery second = delivery(2, 1);
     when(deliveries.exhaustAbandoned(3, NOW, 2)).thenReturn(List.of());
-    when(deliveries.claimNext(NOW, LEASE)).thenReturn(Optional.of(first), Optional.of(second));
+    when(deliveries.claimNext(NOW, LEASE, 3)).thenReturn(Optional.of(first), Optional.of(second));
     when(sender.send(first)).thenReturn(DeliveryResult.ofStatus(503));
     when(sender.send(second)).thenReturn(DeliveryResult.transportFailure());
     when(deliveries.complete(completion.capture())).thenReturn(true);
@@ -96,7 +96,7 @@ class DispatchNotificationsUseCaseTest {
     StoppedNotification abandoned =
         new StoppedNotification(new UUID(9, 9), PAY_IN, DeliveryStatus.EXHAUSTED);
     when(deliveries.exhaustAbandoned(3, NOW, 2)).thenReturn(List.of(abandoned));
-    when(deliveries.claimNext(NOW, LEASE)).thenReturn(Optional.of(rejected), Optional.of(last));
+    when(deliveries.claimNext(NOW, LEASE, 3)).thenReturn(Optional.of(rejected), Optional.of(last));
     when(sender.send(rejected)).thenReturn(DeliveryResult.ofStatus(410));
     when(sender.send(last)).thenReturn(DeliveryResult.ofStatus(500));
     when(deliveries.complete(completion.capture())).thenReturn(true);
@@ -114,7 +114,7 @@ class DispatchNotificationsUseCaseTest {
   void lostLeaseRecordsNothingAndReportsNothing() {
     NotificationDelivery stale = delivery(1, 3);
     when(deliveries.exhaustAbandoned(3, NOW, 2)).thenReturn(List.of());
-    when(deliveries.claimNext(NOW, LEASE)).thenReturn(Optional.of(stale), Optional.empty());
+    when(deliveries.claimNext(NOW, LEASE, 3)).thenReturn(Optional.of(stale), Optional.empty());
     when(sender.send(stale)).thenReturn(DeliveryResult.ofStatus(400));
     when(deliveries.complete(completion.capture())).thenReturn(false);
 
@@ -127,7 +127,7 @@ class DispatchNotificationsUseCaseTest {
   @Test
   void nothingDueSendsNothing() {
     when(deliveries.exhaustAbandoned(3, NOW, 2)).thenReturn(List.of());
-    when(deliveries.claimNext(NOW, LEASE)).thenReturn(Optional.empty());
+    when(deliveries.claimNext(NOW, LEASE, 3)).thenReturn(Optional.empty());
 
     assertThat(useCase.dispatchDue().sent()).isZero();
     verify(sender, never()).send(delivery(1, 1));

@@ -12,7 +12,7 @@ public interface NotificationDeliveryRepository {
 
   List<StoppedNotification> exhaustAbandoned(int maximumAttempts, Instant now, int limit);
 
-  Optional<NotificationDelivery> claimNext(Instant now, Duration lease);
+  Optional<NotificationDelivery> claimNext(Instant now, Duration lease, int maximumAttempts);
 
   boolean complete(DeliveryCompletion completion);
 }

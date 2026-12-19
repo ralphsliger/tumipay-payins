@@ -50,7 +50,8 @@ public final class DispatchNotificationsUseCase {
             deliveries.exhaustAbandoned(retries.maximumAttempts(), clock.instant(), batchSize));
     int sent = 0;
     while (sent < batchSize) {
-      Optional<NotificationDelivery> claimed = deliveries.claimNext(clock.instant(), lease);
+      Optional<NotificationDelivery> claimed =
+          deliveries.claimNext(clock.instant(), lease, retries.maximumAttempts());
       if (claimed.isEmpty()) {
         break;
       }
