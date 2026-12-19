@@ -3,6 +3,7 @@ package com.tumipay.usecase.processcustodyevents;
 import static com.tumipay.usecase.fixture.CustodyEventFixture.OCCURRED_AT;
 import static com.tumipay.usecase.fixture.CustodyEventFixture.PROCESSED_AT;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
@@ -84,7 +85,7 @@ class ProcessCustodyEventsUseCaseTest {
     order.verify(work).exhaustAbandoned();
     order.verify(work).claimDue(20);
     order.verify(work).fold(eq(first), decision.capture());
-    assertThat(decision.getValue()).isNotNull();
+    order.verifyNoMoreInteractions();
   }
 
   @Test
@@ -245,6 +246,53 @@ class ProcessCustodyEventsUseCaseTest {
     assertThat(reversal.isExactReversalOf(settlement)).isTrue();
     assertThat(stateOf(outcome)).isEqualTo(PayInState.ON_HOLD);
     assertHeld(outcome, HoldReason.REORGANIZED);
+  }
+
+  @Test
+  void reorganizationOfACreditedTransferWithoutItsSettlementEntryIsRejected() {
+    CustodyEvent detection = detected(3, FIRST_SEEN);
+    FoldOutcome settled = confirm(detection, false);
+    CustodyEvent reorg = event(CustodyEventType.TRANSFER_REORGED, 12, LATER.plusSeconds(60));
+    EventFold withoutSettlement =
+        CustodyEventFixture.fold(
+            reorg,
+            CustodyEventFixture.guard(detection, true, false),
+            Optional.of(settled.change().orElseThrow().payIn()),
+            settled.projection(),
+            Optional.empty(),
+            false);
+
+    assertThatThrownBy(() -> useCase.decide(withoutSettlement))
+        .isInstanceOf(LedgerInvariantViolation.class)
+        .hasMessage("Credited order requires its settlement entry");
+  }
+
+  @Test
+  void eligibleSettlementWithoutProvisionedAccountsIsRejected() {
+    CustodyEvent detection = detected(3, FIRST_SEEN);
+    EventFold eligible =
+        CustodyEventFixture.fold(
+            updated(12, LATER),
+            CustodyEventFixture.guard(detection, false, false),
+            Optional.of(detectedOwner(detection)),
+            Optional.of(projectionOf(detection)),
+            Optional.empty(),
+            false);
+    EventFold withoutAccounts =
+        new EventFold(
+            eligible.lease(),
+            eligible.event(),
+            eligible.deployment(),
+            eligible.guard(),
+            eligible.owner(),
+            eligible.projection(),
+            Optional.empty(),
+            eligible.settlement(),
+            eligible.otherObservationsUnresolved());
+
+    assertThatThrownBy(() -> useCase.decide(withoutAccounts))
+        .isInstanceOf(LedgerInvariantViolation.class)
+        .hasMessage("Settlement requires provisioned accounts");
   }
 
   @Test

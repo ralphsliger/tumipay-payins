@@ -32,6 +32,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -147,7 +148,9 @@ class CustodyEventIntegrationTest {
       for (int delivery = 0; delivery < 4; delivery++) {
         Callable<CustodyReceipt> task =
             () -> {
-              start.await(5, TimeUnit.SECONDS);
+              if (!start.await(5, TimeUnit.SECONDS)) {
+                throw new TimeoutException("start was not released");
+              }
               return ingest(detection);
             };
         deliveries.add(executor.submit(task));

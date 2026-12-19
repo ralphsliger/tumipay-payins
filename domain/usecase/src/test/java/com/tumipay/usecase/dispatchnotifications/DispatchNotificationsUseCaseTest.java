@@ -72,7 +72,7 @@ class DispatchNotificationsUseCaseTest {
   }
 
   @Test
-  void sendsAtMostOneBatchPerRun() {
+  void sendsNoMoreThanTheBatchSizeAndBacksOffRetryableFailures() {
     NotificationDelivery first = delivery(1, 1);
     NotificationDelivery second = delivery(2, 1);
     when(deliveries.exhaustAbandoned(3, NOW, 2)).thenReturn(List.of());

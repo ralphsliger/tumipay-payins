@@ -398,6 +398,30 @@ class SettlementIntegrationTest {
     }
   }
 
+  @Test
+  void expirationRacingAnOnTimeThresholdObservationSettlesExactlyOnce() throws Exception {
+    for (int round = 0; round < RACE_ROUNDS; round++) {
+      UUID order = new UUID(5, round);
+      database.clock.set(PostgreSqlCreationFixture.START);
+      database.createAllocatedOrder(order);
+      Instant afterExpiry = PostgreSqlCreationFixture.START.plusSeconds(1801);
+      ingest(event(order, "confirmed", CustodyEventType.TRANSFER_DETECTED, 12, afterExpiry));
+      database.clock.set(afterExpiry.plusMillis(1));
+
+      race(
+          () -> worker(20).processDue(),
+          () -> {
+            database.store.expireUnpaid(order, payIn -> payIn.expire(database.clock.instant()));
+            return order;
+          });
+      processDue(worker(20));
+
+      assertThat(database.queries.detail(order).order().state()).isEqualTo(PayInState.SETTLED);
+      assertThat(journalCount(order)).isEqualTo(1);
+      assertThat(liabilityNet(order)).isEqualTo(AMOUNT);
+    }
+  }
+
   private static void race(Callable<?> first, Callable<?> second) throws Exception {
     CyclicBarrier start = new CyclicBarrier(2);
     ExecutorService executor = Executors.newFixedThreadPool(2);
