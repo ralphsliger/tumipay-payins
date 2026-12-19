@@ -2,13 +2,13 @@ package com.tumipay.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tumipay.api.payin.CreationReplies;
-import com.tumipay.api.payin.ExactHttpsWebhookDestinations;
 import com.tumipay.custody.DeterministicCustodyProvider;
 import com.tumipay.jpa.creation.JpaCreationStore;
 import com.tumipay.jpa.creation.StoredCreationReply;
 import com.tumipay.jpa.payin.JpaPayInReadStore;
 import com.tumipay.jpa.registry.JpaAssetRegistry;
 import com.tumipay.jpa.registry.JpaMerchantDirectory;
+import com.tumipay.notification.ExactHttpsWebhookDestinations;
 import com.tumipay.usecase.creation.AllocateDepositAddressUseCase;
 import com.tumipay.usecase.creation.CreatePayInUseCase;
 import com.tumipay.usecase.creation.RecoverPayInCreationUseCase;

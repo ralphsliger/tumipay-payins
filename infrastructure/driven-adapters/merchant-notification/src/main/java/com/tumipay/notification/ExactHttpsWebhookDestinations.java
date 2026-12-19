@@ -1,4 +1,4 @@
-package com.tumipay.api.payin;
+package com.tumipay.notification;
 
 import com.tumipay.model.creation.CreationProblem;
 import com.tumipay.model.creation.gateways.WebhookDestinations;

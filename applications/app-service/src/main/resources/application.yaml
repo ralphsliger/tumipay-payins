@@ -29,7 +29,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health
+        include: health,metrics
   endpoint:
     health:
       probes:
@@ -55,3 +55,16 @@ tumipay:
     attempts: 8
     lease: 30s
     processing-interval: 1s
+  notifications:
+    egress-mode: ${NOTIFICATION_EGRESS_MODE:PUBLIC}
+    simulation-receiver-url: ${MERCHANT_RECEIVER_URL:}
+    signing-keys:
+      "[TUMIPAY_MERCHANT_DEMO_WEBHOOK_SECRET]": ${TUMIPAY_MERCHANT_DEMO_WEBHOOK_SECRET}
+    batch-size: 20
+    attempts: 8
+    backoff-base: 1s
+    backoff-cap: 300s
+    lease: 30s
+    connect-timeout: 2s
+    read-timeout: 5s
+    dispatch-interval: 1s
