@@ -35,7 +35,7 @@
 - [x] 7.2 Implement exact-byte HMAC sender with concrete rebinding-safe egress, HTTPS allowlist, no redirects and finite HTTP timeouts.
 - [x] 7.3 Implement retry classification/capped jitter/backoff/lease recovery/exhaustion and audited operational redrive.
 - [x] 7.4 Execute T25,T28, signature/SSRF/redirect/fencing/lost-response tests; update public runbook and verification evidence (P07).
-- [ ] 7.5 Provide the isolated local merchant receiver, simulation egress mode and an executable lifecycle Postman collection; expose stuck-work metrics.
+- [x] 7.5 Provide the isolated local merchant receiver, simulation egress mode and an executable lifecycle Postman collection; expose stuck-work metrics.
 ## 8. Quality and delivery — dependent on 7
 - [ ] 8.1 Execute all mandatory/extra unit and real PostgreSQL tests, architecture/format/static/security/coverage gates and measured query/resource review (P08).
 - [ ] 8.2 Perform independent actual-code Principal review and fix findings with tests, preserving spec consistency.
