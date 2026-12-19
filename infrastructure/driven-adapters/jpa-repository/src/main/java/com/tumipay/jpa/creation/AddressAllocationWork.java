@@ -7,8 +7,8 @@ import com.tumipay.model.asset.gateways.AssetRegistry;
 import com.tumipay.model.creation.AllocationClaim;
 import com.tumipay.model.creation.AllocationLease;
 import com.tumipay.model.creation.CreationOutcome;
-import com.tumipay.model.creation.CreationProblem;
 import com.tumipay.model.creation.CreationRecord;
+import com.tumipay.model.exception.ApplicationProblem;
 import com.tumipay.model.time.TimestampPrecision;
 import jakarta.persistence.EntityManager;
 import java.time.Clock;
@@ -166,7 +166,7 @@ final class AddressAllocationWork {
             .setParameter("id", payInId)
             .getResultList();
     if (rows.isEmpty()) {
-      throw new CreationProblem(CreationProblem.Kind.PAY_IN_NOT_FOUND);
+      throw new ApplicationProblem(ApplicationProblem.Kind.PAY_IN_NOT_FOUND);
     }
     Object[] row = rows.getFirst();
     return new Row(

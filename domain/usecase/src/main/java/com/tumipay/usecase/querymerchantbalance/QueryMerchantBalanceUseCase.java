@@ -1,7 +1,7 @@
 package com.tumipay.usecase.querymerchantbalance;
 
 import com.tumipay.model.asset.gateways.AssetRegistry;
-import com.tumipay.model.creation.CreationProblem;
+import com.tumipay.model.exception.ApplicationProblem;
 import com.tumipay.model.ledger.MerchantBalance;
 import com.tumipay.model.ledger.gateways.JournalQuery;
 import com.tumipay.model.merchant.gateways.MerchantDirectory;
@@ -22,12 +22,12 @@ public final class QueryMerchantBalanceUseCase {
 
   public MerchantBalance balance(UUID merchantId, String assetCode) {
     if (!merchants.exists(merchantId)) {
-      throw new CreationProblem(CreationProblem.Kind.MERCHANT_NOT_FOUND);
+      throw new ApplicationProblem(ApplicationProblem.Kind.MERCHANT_NOT_FOUND);
     }
     int decimals =
         assets
             .maximumDecimals(assetCode)
-            .orElseThrow(() -> new CreationProblem(CreationProblem.Kind.ASSET_NOT_FOUND));
+            .orElseThrow(() -> new ApplicationProblem(ApplicationProblem.Kind.ASSET_NOT_FOUND));
     return MerchantBalance.aggregate(
         merchantId, assetCode, decimals, journal.findLiabilityNets(merchantId, assetCode));
   }

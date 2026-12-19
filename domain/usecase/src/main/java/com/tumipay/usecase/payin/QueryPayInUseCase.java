@@ -1,6 +1,6 @@
 package com.tumipay.usecase.payin;
 
-import com.tumipay.model.creation.CreationProblem;
+import com.tumipay.model.exception.ApplicationProblem;
 import com.tumipay.model.payin.gateways.PayInReadStore;
 import com.tumipay.model.payin.query.HistoryPage;
 import com.tumipay.model.payin.query.PayInDetails;
@@ -25,7 +25,7 @@ public final class QueryPayInUseCase {
     cursor.ifPresent(
         position -> {
           if (!position.payInId().equals(payInId) || position.sequence() < 1) {
-            throw CreationProblem.invalid("cursor");
+            throw ApplicationProblem.invalid("cursor");
           }
         });
     return store.history(payInId, limit, cursor);
@@ -36,7 +36,7 @@ public final class QueryPayInUseCase {
     cursor.ifPresent(
         position -> {
           if (!position.payInId().equals(payInId)) {
-            throw CreationProblem.invalid("cursor");
+            throw ApplicationProblem.invalid("cursor");
           }
         });
     return store.transfers(payInId, limit, cursor);
@@ -44,7 +44,7 @@ public final class QueryPayInUseCase {
 
   private static void requireLimit(int limit) {
     if (limit < 1 || limit > 100) {
-      throw CreationProblem.invalid("limit");
+      throw ApplicationProblem.invalid("limit");
     }
   }
 }

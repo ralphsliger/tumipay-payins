@@ -11,7 +11,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tumipay.api.shared.ApiExceptionHandler;
 import com.tumipay.model.asset.gateways.AssetRegistry;
-import com.tumipay.model.creation.CreationProblem;
+import com.tumipay.model.exception.ApplicationProblem;
 import com.tumipay.model.ledger.BalanceByPrecision;
 import com.tumipay.model.ledger.gateways.JournalQuery;
 import com.tumipay.model.merchant.gateways.MerchantDirectory;
@@ -124,7 +124,7 @@ class MerchantBalanceHttpTest {
   @Test
   void storageFailureIsUnavailable() throws Exception {
     when(merchants.exists(MERCHANT))
-        .thenThrow(new CreationProblem(CreationProblem.Kind.STORAGE_UNAVAILABLE));
+        .thenThrow(new ApplicationProblem(ApplicationProblem.Kind.STORAGE_UNAVAILABLE));
 
     JsonNode json =
         read(mvc.perform(get(URL + "USDC")).andExpect(status().isServiceUnavailable()).andReturn());

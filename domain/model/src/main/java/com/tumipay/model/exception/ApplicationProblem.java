@@ -1,9 +1,9 @@
-package com.tumipay.model.creation;
+package com.tumipay.model.exception;
 
 import java.io.Serial;
 import java.util.List;
 
-public final class CreationProblem extends RuntimeException {
+public final class ApplicationProblem extends RuntimeException {
 
   @Serial private static final long serialVersionUID = 1L;
 
@@ -21,18 +21,18 @@ public final class CreationProblem extends RuntimeException {
   private final Kind kind;
   private final List<String> fields;
 
-  public CreationProblem(Kind kind) {
+  public ApplicationProblem(Kind kind) {
     this(kind, List.of());
   }
 
-  public CreationProblem(Kind kind, List<String> fields) {
+  public ApplicationProblem(Kind kind, List<String> fields) {
     super(kind.name());
     this.kind = kind;
     this.fields = List.copyOf(fields);
   }
 
-  public static CreationProblem invalid(String field) {
-    return new CreationProblem(Kind.INVALID_REQUEST, List.of(field));
+  public static ApplicationProblem invalid(String field) {
+    return new ApplicationProblem(Kind.INVALID_REQUEST, List.of(field));
   }
 
   public Kind kind() {

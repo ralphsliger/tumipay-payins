@@ -2,11 +2,11 @@ package com.tumipay.jpa.custodyevent;
 
 import com.tumipay.jpa.payin.PayInEntityMapper;
 import com.tumipay.model.asset.AssetDeployment;
-import com.tumipay.model.creation.CreationProblem;
 import com.tumipay.model.custodyevent.CustodyEvent;
 import com.tumipay.model.custodyevent.CustodyReceipt;
 import com.tumipay.model.custodyevent.ReceivedCustodyEvent;
 import com.tumipay.model.custodyevent.gateways.CustodyEventRepository;
+import com.tumipay.model.exception.ApplicationProblem;
 import com.tumipay.model.transfer.ChainAddress;
 import com.tumipay.model.transfer.TransferIdentity;
 import jakarta.persistence.EntityManager;
@@ -196,8 +196,8 @@ public final class JpaCustodyEventRepository implements CustodyEventRepository {
     return false;
   }
 
-  private static CreationProblem unavailable() {
-    return new CreationProblem(CreationProblem.Kind.STORAGE_UNAVAILABLE);
+  private static ApplicationProblem unavailable() {
+    return new ApplicationProblem(ApplicationProblem.Kind.STORAGE_UNAVAILABLE);
   }
 
   private record StoredReceipt(

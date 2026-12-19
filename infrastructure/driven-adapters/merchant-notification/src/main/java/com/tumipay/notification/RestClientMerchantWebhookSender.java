@@ -1,7 +1,7 @@
 package com.tumipay.notification;
 
-import com.tumipay.model.creation.CreationProblem;
-import com.tumipay.model.creation.gateways.WebhookDestinations;
+import com.tumipay.model.exception.ApplicationProblem;
+import com.tumipay.model.merchant.gateways.WebhookDestinations;
 import com.tumipay.model.notificationdelivery.DeliveryResult;
 import com.tumipay.model.notificationdelivery.FailureCategory;
 import com.tumipay.model.notificationdelivery.NotificationDelivery;
@@ -82,7 +82,7 @@ public final class RestClientMerchantWebhookSender implements MerchantWebhookSen
     try {
       destinations.requireAllowed(destination);
       return true;
-    } catch (CreationProblem rejected) {
+    } catch (ApplicationProblem rejected) {
       return false;
     }
   }

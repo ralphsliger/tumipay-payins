@@ -1,5 +1,6 @@
 package com.tumipay.model.creation;
 
+import com.tumipay.model.exception.ApplicationProblem;
 import com.tumipay.model.money.MinorUnits;
 import java.net.URI;
 import java.util.Arrays;
@@ -32,14 +33,14 @@ public record CreationDetails(
     Objects.requireNonNull(expirationMinutes);
     validateIdentifiers(clientOrderId, assetCode, networkCode, countryCode);
     if (webhookUrl == null || webhookUrl.toString().length() > 2048) {
-      throw CreationProblem.invalid("webhook_url");
+      throw ApplicationProblem.invalid("webhook_url");
     }
     if (description == null || description.length() > 512) {
-      throw CreationProblem.invalid("description");
+      throw ApplicationProblem.invalid("description");
     }
     if (expirationMinutes.isPresent()
         && (expirationMinutes.getAsInt() < 1 || expirationMinutes.getAsInt() > 1440)) {
-      throw CreationProblem.invalid("expiration_minutes");
+      throw ApplicationProblem.invalid("expiration_minutes");
     }
     validateMetadata(metadata);
     metadata = Map.copyOf(metadata);
@@ -48,29 +49,29 @@ public record CreationDetails(
   private static void validateIdentifiers(
       String clientOrderId, String assetCode, String networkCode, String countryCode) {
     if (clientOrderId == null || clientOrderId.isBlank() || clientOrderId.length() > 128) {
-      throw CreationProblem.invalid("client_order_id");
+      throw ApplicationProblem.invalid("client_order_id");
     }
     if (assetCode == null || !assetCode.matches("[A-Z][A-Z0-9]{0,15}")) {
-      throw CreationProblem.invalid("asset_code");
+      throw ApplicationProblem.invalid("asset_code");
     }
     if (networkCode == null || !networkCode.matches("[A-Z][A-Z0-9_]{0,31}")) {
-      throw CreationProblem.invalid("network_code");
+      throw ApplicationProblem.invalid("network_code");
     }
     if (countryCode == null || !COUNTRIES.contains(countryCode)) {
-      throw CreationProblem.invalid("country_code");
+      throw ApplicationProblem.invalid("country_code");
     }
   }
 
   private static void validateMetadata(Map<String, String> metadata) {
     if (metadata == null || metadata.size() > 20) {
-      throw CreationProblem.invalid("metadata");
+      throw ApplicationProblem.invalid("metadata");
     }
     for (Map.Entry<String, String> entry : metadata.entrySet()) {
       if (entry.getKey() == null || entry.getKey().isEmpty() || entry.getKey().length() > 64) {
-        throw CreationProblem.invalid("metadata");
+        throw ApplicationProblem.invalid("metadata");
       }
       if (entry.getValue() == null || entry.getValue().length() > 256) {
-        throw CreationProblem.invalid("metadata");
+        throw ApplicationProblem.invalid("metadata");
       }
     }
   }

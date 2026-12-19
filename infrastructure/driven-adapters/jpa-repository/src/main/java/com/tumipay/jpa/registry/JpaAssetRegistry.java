@@ -4,7 +4,7 @@ import com.tumipay.model.asset.AssetDeployment;
 import com.tumipay.model.asset.ConfirmationPolicy;
 import com.tumipay.model.asset.SupportedAsset;
 import com.tumipay.model.asset.gateways.AssetRegistry;
-import com.tumipay.model.creation.CreationProblem;
+import com.tumipay.model.exception.ApplicationProblem;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceException;
 import java.util.List;
@@ -46,7 +46,7 @@ public final class JpaAssetRegistry implements AssetRegistry {
                       AssetDeploymentMapper.fromRow(row),
                       new ConfirmationPolicy((String) row[2], ((Number) row[7]).intValue())));
     } catch (PersistenceException exception) {
-      throw new CreationProblem(CreationProblem.Kind.STORAGE_UNAVAILABLE);
+      throw new ApplicationProblem(ApplicationProblem.Kind.STORAGE_UNAVAILABLE);
     }
   }
 
@@ -60,7 +60,7 @@ public final class JpaAssetRegistry implements AssetRegistry {
               .getResultList();
       return rows.stream().findFirst().map(AssetDeploymentMapper::fromRow);
     } catch (PersistenceException exception) {
-      throw new CreationProblem(CreationProblem.Kind.STORAGE_UNAVAILABLE);
+      throw new ApplicationProblem(ApplicationProblem.Kind.STORAGE_UNAVAILABLE);
     }
   }
 
@@ -75,7 +75,7 @@ public final class JpaAssetRegistry implements AssetRegistry {
               .getSingleResult();
       return value == null ? OptionalInt.empty() : OptionalInt.of(((Number) value).intValue());
     } catch (PersistenceException exception) {
-      throw new CreationProblem(CreationProblem.Kind.STORAGE_UNAVAILABLE);
+      throw new ApplicationProblem(ApplicationProblem.Kind.STORAGE_UNAVAILABLE);
     }
   }
 
@@ -92,7 +92,7 @@ public final class JpaAssetRegistry implements AssetRegistry {
               .getResultList();
       return rows.stream().map(AssetDeploymentMapper::fromRow).toList();
     } catch (PersistenceException exception) {
-      throw new CreationProblem(CreationProblem.Kind.STORAGE_UNAVAILABLE);
+      throw new ApplicationProblem(ApplicationProblem.Kind.STORAGE_UNAVAILABLE);
     }
   }
 }

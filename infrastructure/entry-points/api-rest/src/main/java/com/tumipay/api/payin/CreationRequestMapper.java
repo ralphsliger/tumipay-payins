@@ -2,8 +2,8 @@ package com.tumipay.api.payin;
 
 import com.tumipay.api.shared.RequestValues;
 import com.tumipay.model.creation.CreationDetails;
-import com.tumipay.model.creation.CreationProblem;
 import com.tumipay.model.creation.PayerDetails;
+import com.tumipay.model.exception.ApplicationProblem;
 import com.tumipay.model.exception.DomainRuleViolation;
 import com.tumipay.model.money.MinorUnits;
 import java.net.URI;
@@ -33,29 +33,29 @@ final class CreationRequestMapper {
 
   private static MinorUnits amount(String value) {
     if (value == null) {
-      throw CreationProblem.invalid("expected_amount");
+      throw ApplicationProblem.invalid("expected_amount");
     }
     try {
       return MinorUnits.parse(value);
     } catch (DomainRuleViolation exception) {
-      throw CreationProblem.invalid("expected_amount");
+      throw ApplicationProblem.invalid("expected_amount");
     }
   }
 
   private static URI webhook(String value) {
     if (value == null) {
-      throw CreationProblem.invalid("webhook_url");
+      throw ApplicationProblem.invalid("webhook_url");
     }
     try {
       return URI.create(value);
     } catch (IllegalArgumentException exception) {
-      throw CreationProblem.invalid("webhook_url");
+      throw ApplicationProblem.invalid("webhook_url");
     }
   }
 
   private static PayerDetails payer(CreatePayInRequest.Payer payer) {
     if (payer == null) {
-      throw CreationProblem.invalid("payer");
+      throw ApplicationProblem.invalid("payer");
     }
     return new PayerDetails(
         payer.documentType(),

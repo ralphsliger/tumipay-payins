@@ -1,6 +1,6 @@
 package com.tumipay.api.shared;
 
-import com.tumipay.model.creation.CreationProblem;
+import com.tumipay.model.exception.ApplicationProblem;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
 import java.util.Set;
@@ -18,7 +18,7 @@ public final class RequestValues {
     if (value == null
         || !value.matches(
             "[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}")) {
-      throw CreationProblem.invalid(field);
+      throw ApplicationProblem.invalid(field);
     }
     return UUID.fromString(value);
   }
@@ -28,11 +28,11 @@ public final class RequestValues {
       return 20;
     }
     if (!value.matches("[1-9][0-9]{0,2}")) {
-      throw CreationProblem.invalid("limit");
+      throw ApplicationProblem.invalid("limit");
     }
     int limit = Integer.parseInt(value);
     if (limit > 100) {
-      throw CreationProblem.invalid("limit");
+      throw ApplicationProblem.invalid("limit");
     }
     return limit;
   }
@@ -40,7 +40,7 @@ public final class RequestValues {
   public static void query(HttpServletRequest request, Set<String> permitted) {
     for (Map.Entry<String, String[]> entry : request.getParameterMap().entrySet()) {
       if (!permitted.contains(entry.getKey()) || entry.getValue().length != 1) {
-        throw CreationProblem.invalid("query");
+        throw ApplicationProblem.invalid("query");
       }
     }
   }

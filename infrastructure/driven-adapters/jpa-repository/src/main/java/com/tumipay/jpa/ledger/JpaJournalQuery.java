@@ -1,6 +1,6 @@
 package com.tumipay.jpa.ledger;
 
-import com.tumipay.model.creation.CreationProblem;
+import com.tumipay.model.exception.ApplicationProblem;
 import com.tumipay.model.ledger.BalanceByPrecision;
 import com.tumipay.model.ledger.gateways.JournalQuery;
 import jakarta.persistence.EntityManager;
@@ -41,7 +41,7 @@ public final class JpaJournalQuery implements JournalQuery {
               .setParameter("asset", assetCode)
               .getResultList();
     } catch (PersistenceException exception) {
-      throw new CreationProblem(CreationProblem.Kind.STORAGE_UNAVAILABLE);
+      throw new ApplicationProblem(ApplicationProblem.Kind.STORAGE_UNAVAILABLE);
     }
     List<BalanceByPrecision> balances = new ArrayList<>();
     for (Object[] row : rows) {

@@ -4,9 +4,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
 import com.tumipay.api.shared.Envelope;
-import com.tumipay.model.creation.CreationProblem;
 import com.tumipay.model.custodyevent.CustodyReceipt;
 import com.tumipay.model.custodyevent.ReceivedCustodyEvent;
+import com.tumipay.model.exception.ApplicationProblem;
 import com.tumipay.usecase.ingestcustodyevent.IngestCustodyEventUseCase;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolation;
@@ -94,7 +94,7 @@ public final class CustodyEventController {
             .map(violation -> violation.getPropertyPath().toString())
             .min(Comparator.naturalOrder());
     if (firstInvalidField.isPresent()) {
-      throw CreationProblem.invalid(SNAKE_CASE.translate(firstInvalidField.get()));
+      throw ApplicationProblem.invalid(SNAKE_CASE.translate(firstInvalidField.get()));
     }
   }
 

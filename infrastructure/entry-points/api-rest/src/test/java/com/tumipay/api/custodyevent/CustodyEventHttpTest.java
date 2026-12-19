@@ -14,10 +14,10 @@ import com.tumipay.api.config.StrictJsonConfiguration;
 import com.tumipay.api.shared.ApiExceptionHandler;
 import com.tumipay.model.asset.AssetDeployment;
 import com.tumipay.model.asset.gateways.AssetRegistry;
-import com.tumipay.model.creation.CreationProblem;
 import com.tumipay.model.custodyevent.CustodyReceipt;
 import com.tumipay.model.custodyevent.ReceivedCustodyEvent;
 import com.tumipay.model.custodyevent.gateways.CustodyEventRepository;
+import com.tumipay.model.exception.ApplicationProblem;
 import com.tumipay.model.money.MinorUnits;
 import com.tumipay.usecase.ingestcustodyevent.IngestCustodyEventUseCase;
 import jakarta.validation.Validation;
@@ -260,7 +260,7 @@ class CustodyEventHttpTest {
   void storageFailureIsNeverAcknowledged() throws Exception {
     when(assets.findActiveDeployments("ETHEREUM")).thenReturn(List.of(USDC));
     when(repository.accept(received.capture()))
-        .thenThrow(new CreationProblem(CreationProblem.Kind.STORAGE_UNAVAILABLE));
+        .thenThrow(new ApplicationProblem(ApplicationProblem.Kind.STORAGE_UNAVAILABLE));
 
     mvc.perform(signed(EVENT))
         .andExpect(status().isServiceUnavailable())

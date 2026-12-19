@@ -7,7 +7,7 @@ import com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException;
 import com.tumipay.api.custodyevent.CustodyEventTooLarge;
 import com.tumipay.api.custodyevent.InvalidCustodySignature;
 import com.tumipay.api.custodyevent.ProviderEventConflict;
-import com.tumipay.model.creation.CreationProblem;
+import com.tumipay.model.exception.ApplicationProblem;
 import com.tumipay.model.exception.DomainRuleViolation;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
@@ -78,8 +78,8 @@ public final class ApiExceptionHandler {
           "occurred_at",
           "event_at");
 
-  @ExceptionHandler(CreationProblem.class)
-  public ResponseEntity<?> creation(CreationProblem problem, HttpServletRequest request) {
+  @ExceptionHandler(ApplicationProblem.class)
+  public ResponseEntity<?> creation(ApplicationProblem problem, HttpServletRequest request) {
     ErrorSpec spec =
         switch (problem.kind()) {
           case INVALID_REQUEST -> INVALID_REQUEST;

@@ -1,7 +1,7 @@
 package com.tumipay.notification;
 
-import com.tumipay.model.creation.CreationProblem;
-import com.tumipay.model.creation.gateways.WebhookDestinations;
+import com.tumipay.model.exception.ApplicationProblem;
+import com.tumipay.model.merchant.gateways.WebhookDestinations;
 import java.net.URI;
 import java.util.Locale;
 import java.util.Set;
@@ -20,22 +20,22 @@ public final class ExactHttpsWebhookDestinations implements WebhookDestinations 
   @Override
   public void requireAllowed(URI destination) {
     if (!"https".equals(destination.getScheme()) || destination.getHost() == null) {
-      throw CreationProblem.invalid("webhook_url");
+      throw ApplicationProblem.invalid("webhook_url");
     }
     if (destination.getRawUserInfo() != null || destination.getRawFragment() != null) {
-      throw CreationProblem.invalid("webhook_url");
+      throw ApplicationProblem.invalid("webhook_url");
     }
     if (destination.getPort() != -1 && destination.getPort() != 443) {
-      throw CreationProblem.invalid("webhook_url");
+      throw ApplicationProblem.invalid("webhook_url");
     }
     String host;
     try {
       host = safeHost(destination.getHost());
     } catch (IllegalArgumentException exception) {
-      throw CreationProblem.invalid("webhook_url");
+      throw ApplicationProblem.invalid("webhook_url");
     }
     if (!hosts.contains(host)) {
-      throw CreationProblem.invalid("webhook_url");
+      throw ApplicationProblem.invalid("webhook_url");
     }
   }
 

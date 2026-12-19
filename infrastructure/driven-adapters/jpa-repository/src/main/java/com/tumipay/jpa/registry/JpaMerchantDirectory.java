@@ -1,6 +1,6 @@
 package com.tumipay.jpa.registry;
 
-import com.tumipay.model.creation.CreationProblem;
+import com.tumipay.model.exception.ApplicationProblem;
 import com.tumipay.model.merchant.gateways.MerchantDirectory;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceException;
@@ -23,7 +23,7 @@ public final class JpaMerchantDirectory implements MerchantDirectory {
               .setParameter("id", merchantId)
               .getSingleResult();
     } catch (PersistenceException exception) {
-      throw new CreationProblem(CreationProblem.Kind.STORAGE_UNAVAILABLE);
+      throw new ApplicationProblem(ApplicationProblem.Kind.STORAGE_UNAVAILABLE);
     }
   }
 }

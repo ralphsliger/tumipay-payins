@@ -2,7 +2,7 @@ package com.tumipay.notification;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.tumipay.model.creation.CreationProblem;
+import com.tumipay.model.exception.ApplicationProblem;
 import java.net.URI;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -39,7 +39,7 @@ class ExactHttpsWebhookDestinationsTest {
     ExactHttpsWebhookDestinations policy =
         new ExactHttpsWebhookDestinations(Set.of("merchant.example.com"));
     assertThatThrownBy(() -> policy.requireAllowed(URI.create(destination)))
-        .isInstanceOf(CreationProblem.class);
+        .isInstanceOf(ApplicationProblem.class);
   }
 
   @ParameterizedTest

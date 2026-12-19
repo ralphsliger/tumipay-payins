@@ -3,7 +3,7 @@ package com.tumipay.jpa.payin;
 import com.tumipay.jpa.ledger.JournalRows;
 import com.tumipay.jpa.payin.entity.PayInEntity;
 import com.tumipay.model.asset.gateways.AssetRegistry;
-import com.tumipay.model.creation.CreationProblem;
+import com.tumipay.model.exception.ApplicationProblem;
 import com.tumipay.model.ledger.JournalEntry;
 import com.tumipay.model.payin.DepositAddress;
 import com.tumipay.model.payin.PayIn;
@@ -31,7 +31,7 @@ public final class PayInLocks {
     PayInEntity entity =
         entityManager.find(PayInEntity.class, payInId, LockModeType.PESSIMISTIC_WRITE);
     if (entity == null) {
-      throw new CreationProblem(CreationProblem.Kind.PAY_IN_NOT_FOUND);
+      throw new ApplicationProblem(ApplicationProblem.Kind.PAY_IN_NOT_FOUND);
     }
     return entity;
   }

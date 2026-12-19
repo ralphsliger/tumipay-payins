@@ -7,9 +7,9 @@ import com.tumipay.jpa.fixture.PostgreSqlCreationFixture;
 import com.tumipay.model.creation.AllocationClaim;
 import com.tumipay.model.creation.AllocationLease;
 import com.tumipay.model.creation.CreationOutcome;
-import com.tumipay.model.creation.CreationProblem;
 import com.tumipay.model.creation.CreationRecord;
 import com.tumipay.model.creation.NewPayIn;
+import com.tumipay.model.exception.ApplicationProblem;
 import com.tumipay.model.payin.AddressAllocation;
 import com.tumipay.model.payin.DepositAddress;
 import com.tumipay.model.payin.PayInState;
@@ -308,7 +308,7 @@ class PayInCreationIntegrationTest {
     NewPayIn second = database.order(OTHER_ORDER, "second", "order-one", 30);
 
     assertThatThrownBy(() -> database.store.reserve(second))
-        .isInstanceOf(CreationProblem.class)
+        .isInstanceOf(ApplicationProblem.class)
         .hasMessage("CLIENT_ORDER_CONFLICT");
   }
 

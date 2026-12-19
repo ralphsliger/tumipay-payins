@@ -4,12 +4,12 @@ import com.tumipay.model.asset.SupportedAsset;
 import com.tumipay.model.asset.gateways.AssetRegistry;
 import com.tumipay.model.creation.CreationDetails;
 import com.tumipay.model.creation.CreationOutcome;
-import com.tumipay.model.creation.CreationProblem;
 import com.tumipay.model.creation.CreationRecord;
 import com.tumipay.model.creation.NewPayIn;
 import com.tumipay.model.creation.gateways.CreationStore;
-import com.tumipay.model.creation.gateways.WebhookDestinations;
+import com.tumipay.model.exception.ApplicationProblem;
 import com.tumipay.model.merchant.gateways.MerchantDirectory;
+import com.tumipay.model.merchant.gateways.WebhookDestinations;
 import com.tumipay.model.payin.PayIn;
 import com.tumipay.model.payin.PayInTerms;
 import com.tumipay.model.time.TimestampPrecision;
@@ -54,7 +54,7 @@ public final class CreatePayInUseCase {
 
   public CreationOutcome execute(CreationDetails details, String idempotencyKey) {
     if (idempotencyKey == null || !idempotencyKey.matches("[A-Za-z0-9._:-]{1,128}")) {
-      throw CreationProblem.invalid("Idempotency-Key");
+      throw ApplicationProblem.invalid("Idempotency-Key");
     }
     Optional<CreationRecord> existing = store.find(details.merchantId(), idempotencyKey);
     CreationRecord creation = existing.orElseGet(() -> reserve(details, idempotencyKey));
@@ -67,12 +67,13 @@ public final class CreatePayInUseCase {
 
   private CreationRecord reserve(CreationDetails details, String idempotencyKey) {
     if (!merchants.exists(details.merchantId())) {
-      throw new CreationProblem(CreationProblem.Kind.MERCHANT_NOT_FOUND);
+      throw new ApplicationProblem(ApplicationProblem.Kind.MERCHANT_NOT_FOUND);
     }
     SupportedAsset asset =
         assets
             .findEnabled(details.assetCode(), details.networkCode())
-            .orElseThrow(() -> new CreationProblem(CreationProblem.Kind.UNSUPPORTED_ASSET_NETWORK));
+            .orElseThrow(
+                () -> new ApplicationProblem(ApplicationProblem.Kind.UNSUPPORTED_ASSET_NETWORK));
     destinations.requireAllowed(details.webhookUrl());
     Instant createdAt = TimestampPrecision.canonical(clock.instant());
     int expirationMinutes = details.expirationMinutes().orElse(defaultExpirationMinutes);
@@ -101,7 +102,7 @@ public final class CreatePayInUseCase {
     if (!creation
         .fingerprint()
         .equals(CreationFingerprint.calculate(details, creation.expirationMinutes()))) {
-      throw new CreationProblem(CreationProblem.Kind.IDEMPOTENCY_CONFLICT);
+      throw new ApplicationProblem(ApplicationProblem.Kind.IDEMPOTENCY_CONFLICT);
     }
   }
 }

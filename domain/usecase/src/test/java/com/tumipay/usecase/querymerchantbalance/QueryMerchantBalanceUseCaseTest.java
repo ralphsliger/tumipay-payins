@@ -6,7 +6,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.tumipay.model.asset.gateways.AssetRegistry;
-import com.tumipay.model.creation.CreationProblem;
+import com.tumipay.model.exception.ApplicationProblem;
 import com.tumipay.model.ledger.BalanceByPrecision;
 import com.tumipay.model.ledger.LedgerInvariantViolation;
 import com.tumipay.model.ledger.MerchantBalance;
@@ -71,9 +71,9 @@ class QueryMerchantBalanceUseCaseTest {
 
     assertThatThrownBy(() -> useCase.balance(MERCHANT, "USDC"))
         .isInstanceOfSatisfying(
-            CreationProblem.class,
+            ApplicationProblem.class,
             problem ->
-                assertThat(problem.kind()).isEqualTo(CreationProblem.Kind.MERCHANT_NOT_FOUND));
+                assertThat(problem.kind()).isEqualTo(ApplicationProblem.Kind.MERCHANT_NOT_FOUND));
     verifyNoInteractions(assets, journal);
   }
 
@@ -84,8 +84,9 @@ class QueryMerchantBalanceUseCaseTest {
 
     assertThatThrownBy(() -> useCase.balance(MERCHANT, "DAI"))
         .isInstanceOfSatisfying(
-            CreationProblem.class,
-            problem -> assertThat(problem.kind()).isEqualTo(CreationProblem.Kind.ASSET_NOT_FOUND));
+            ApplicationProblem.class,
+            problem ->
+                assertThat(problem.kind()).isEqualTo(ApplicationProblem.Kind.ASSET_NOT_FOUND));
     verifyNoInteractions(journal);
   }
 

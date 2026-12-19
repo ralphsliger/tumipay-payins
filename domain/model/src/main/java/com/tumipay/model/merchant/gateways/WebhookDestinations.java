@@ -1,4 +1,4 @@
-package com.tumipay.model.creation.gateways;
+package com.tumipay.model.merchant.gateways;
 
 import java.net.URI;
 

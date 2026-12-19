@@ -2,7 +2,7 @@ package com.tumipay.jpa.payin;
 
 import com.tumipay.jpa.payin.entity.PayInEntity;
 import com.tumipay.model.asset.gateways.AssetRegistry;
-import com.tumipay.model.creation.CreationProblem;
+import com.tumipay.model.exception.ApplicationProblem;
 import com.tumipay.model.payin.DepositAddress;
 import com.tumipay.model.payin.FinancialEffect;
 import com.tumipay.model.payin.PayInSnapshot;
@@ -62,7 +62,7 @@ public final class JpaPayInReadStore implements PayInReadStore {
                 historyPage(payInId, 20, Optional.empty()));
           });
     } catch (PersistenceException | TransactionException exception) {
-      throw new CreationProblem(CreationProblem.Kind.STORAGE_UNAVAILABLE);
+      throw new ApplicationProblem(ApplicationProblem.Kind.STORAGE_UNAVAILABLE);
     }
   }
 
@@ -76,13 +76,13 @@ public final class JpaPayInReadStore implements PayInReadStore {
             return historyPage(payInId, limit, cursor);
           });
     } catch (PersistenceException | TransactionException exception) {
-      throw new CreationProblem(CreationProblem.Kind.STORAGE_UNAVAILABLE);
+      throw new ApplicationProblem(ApplicationProblem.Kind.STORAGE_UNAVAILABLE);
     }
   }
 
   private HistoryPage historyPage(UUID payInId, int limit, Optional<HistoryPage.Cursor> cursor) {
     if (cursor.isPresent() && !cursor.get().payInId().equals(payInId)) {
-      throw CreationProblem.invalid("cursor");
+      throw ApplicationProblem.invalid("cursor");
     }
     List<Object[]> rows =
         entityManager
@@ -127,13 +127,13 @@ public final class JpaPayInReadStore implements PayInReadStore {
             return transferPage(payInId, limit, cursor);
           });
     } catch (PersistenceException | TransactionException exception) {
-      throw new CreationProblem(CreationProblem.Kind.STORAGE_UNAVAILABLE);
+      throw new ApplicationProblem(ApplicationProblem.Kind.STORAGE_UNAVAILABLE);
     }
   }
 
   private TransferPage transferPage(UUID payInId, int limit, Optional<TransferPage.Cursor> cursor) {
     if (cursor.isPresent() && !cursor.get().payInId().equals(payInId)) {
-      throw CreationProblem.invalid("cursor");
+      throw ApplicationProblem.invalid("cursor");
     }
     String position = cursor.isPresent() ? "AND (t.recorded_at, t.id) > (:at, :transferId) " : "";
     Query query =
@@ -202,11 +202,11 @@ public final class JpaPayInReadStore implements PayInReadStore {
 
   private static void requireLimit(int limit) {
     if (limit < 1 || limit > 100) {
-      throw CreationProblem.invalid("limit");
+      throw ApplicationProblem.invalid("limit");
     }
   }
 
-  private static CreationProblem missing() {
-    return new CreationProblem(CreationProblem.Kind.PAY_IN_NOT_FOUND);
+  private static ApplicationProblem missing() {
+    return new ApplicationProblem(ApplicationProblem.Kind.PAY_IN_NOT_FOUND);
   }
 }

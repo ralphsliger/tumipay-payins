@@ -10,7 +10,7 @@ import com.fasterxml.jackson.core.exc.StreamConstraintsException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tumipay.model.creation.CreationDetails;
-import com.tumipay.model.creation.CreationProblem;
+import com.tumipay.model.exception.ApplicationProblem;
 import com.tumipay.model.payin.PayInChange;
 import com.tumipay.model.payin.query.HistoryPage;
 import com.tumipay.model.payin.query.TransferPage;
@@ -91,9 +91,9 @@ class PayInUtilitiesTest {
       })
   void rejectsMalformedOrOversizedCursors(String value) {
     assertThatThrownBy(() -> PayInCursorCodec.history(value, ID))
-        .isInstanceOf(CreationProblem.class);
+        .isInstanceOf(ApplicationProblem.class);
     assertThatThrownBy(() -> PayInCursorCodec.transfers(value, ID))
-        .isInstanceOf(CreationProblem.class);
+        .isInstanceOf(ApplicationProblem.class);
   }
 
   @ParameterizedTest
@@ -104,7 +104,7 @@ class PayInUtilitiesTest {
             .withoutPadding()
             .encodeToString(("h1|" + ID + "|" + position).getBytes(StandardCharsets.UTF_8));
     assertThatThrownBy(() -> PayInCursorCodec.history(value, ID))
-        .isInstanceOf(CreationProblem.class);
+        .isInstanceOf(ApplicationProblem.class);
   }
 
   @Test
@@ -136,7 +136,7 @@ class PayInUtilitiesTest {
                 (parts[0] + "|" + ID + "|" + parts[1] + "|" + parts[2])
                     .getBytes(StandardCharsets.UTF_8));
     assertThatThrownBy(() -> PayInCursorCodec.transfers(value, ID))
-        .isInstanceOf(CreationProblem.class);
+        .isInstanceOf(ApplicationProblem.class);
   }
 
   @Test

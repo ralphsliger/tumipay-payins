@@ -10,12 +10,12 @@ import com.tumipay.model.asset.gateways.AssetRegistry;
 import com.tumipay.model.creation.AllocationClaim;
 import com.tumipay.model.creation.AllocationLease;
 import com.tumipay.model.creation.CreationOutcome;
-import com.tumipay.model.creation.CreationProblem;
 import com.tumipay.model.creation.CreationRecord;
 import com.tumipay.model.creation.NewPayIn;
 import com.tumipay.model.creation.gateways.CreationStore;
-import com.tumipay.model.creation.gateways.WebhookDestinations;
+import com.tumipay.model.exception.ApplicationProblem;
 import com.tumipay.model.merchant.gateways.MerchantDirectory;
+import com.tumipay.model.merchant.gateways.WebhookDestinations;
 import com.tumipay.model.payin.AddressAllocation;
 import com.tumipay.model.payin.gateways.CustodyProvider;
 import com.tumipay.usecase.fixture.CreationFixture;
@@ -60,9 +60,9 @@ class CreatePayInUseCaseTest {
     when(store.find(CreationFixture.MERCHANT_ID, "key")).thenReturn(Optional.of(original));
 
     assertThatThrownBy(() -> useCase(30).execute(CreationFixture.details(), "key"))
-        .isInstanceOf(CreationProblem.class)
-        .extracting(problem -> ((CreationProblem) problem).kind())
-        .isEqualTo(CreationProblem.Kind.IDEMPOTENCY_CONFLICT);
+        .isInstanceOf(ApplicationProblem.class)
+        .extracting(problem -> ((ApplicationProblem) problem).kind())
+        .isEqualTo(ApplicationProblem.Kind.IDEMPOTENCY_CONFLICT);
     verifyNoInteractions(assets, merchants, destinations, provider);
   }
 
@@ -110,7 +110,7 @@ class CreatePayInUseCaseTest {
     when(merchants.exists(CreationFixture.MERCHANT_ID)).thenReturn(false);
 
     assertThatThrownBy(() -> useCase(30).execute(CreationFixture.details(), "key"))
-        .isInstanceOf(CreationProblem.class)
+        .isInstanceOf(ApplicationProblem.class)
         .hasMessage("MERCHANT_NOT_FOUND");
     verifyNoInteractions(assets, destinations, provider);
   }

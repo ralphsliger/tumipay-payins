@@ -4,7 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.tumipay.jpa.fixture.PostgreSqlCreationFixture;
-import com.tumipay.model.creation.CreationProblem;
+import com.tumipay.model.exception.ApplicationProblem;
 import com.tumipay.model.payin.AddressAllocation;
 import com.tumipay.model.payin.DepositAddress;
 import com.tumipay.model.payin.PayInState;
@@ -89,7 +89,7 @@ class PayInQueryIntegrationTest {
     assertThat(second.items().getFirst().state()).isEqualTo(PayInState.AWAITING_PAYMENT);
     assertThat(second.nextCursor()).isEmpty();
     assertThatThrownBy(() -> database.queries.history(OTHER_ORDER, 1, first.nextCursor()))
-        .isInstanceOf(CreationProblem.class)
+        .isInstanceOf(ApplicationProblem.class)
         .hasMessage("INVALID_REQUEST");
   }
 
@@ -98,13 +98,13 @@ class PayInQueryIntegrationTest {
     UUID missing = new UUID(9, 9);
 
     assertThatThrownBy(() -> database.queries.detail(missing))
-        .isInstanceOf(CreationProblem.class)
+        .isInstanceOf(ApplicationProblem.class)
         .hasMessage("PAY_IN_NOT_FOUND");
     assertThatThrownBy(() -> database.queries.transfers(missing, 20, Optional.empty()))
-        .isInstanceOf(CreationProblem.class)
+        .isInstanceOf(ApplicationProblem.class)
         .hasMessage("PAY_IN_NOT_FOUND");
     assertThatThrownBy(() -> database.queries.transfers(ORDER, 101, Optional.empty()))
-        .isInstanceOf(CreationProblem.class)
+        .isInstanceOf(ApplicationProblem.class)
         .hasMessage("INVALID_REQUEST");
   }
 

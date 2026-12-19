@@ -1,8 +1,8 @@
 package com.tumipay.api.custodyevent;
 
-import com.tumipay.model.creation.CreationProblem;
 import com.tumipay.model.custodyevent.CustodyEvent;
 import com.tumipay.model.custodyevent.CustodyEventType;
+import com.tumipay.model.exception.ApplicationProblem;
 import com.tumipay.model.money.MinorUnits;
 import com.tumipay.model.transfer.ChainAddress;
 import com.tumipay.model.transfer.TransferIdentity;
@@ -36,7 +36,7 @@ final class CustodyEventRequestMapper {
     try {
       return Long.parseLong(value);
     } catch (NumberFormatException exception) {
-      throw CreationProblem.invalid("block_number");
+      throw ApplicationProblem.invalid("block_number");
     }
   }
 
@@ -44,7 +44,7 @@ final class CustodyEventRequestMapper {
     try {
       return OffsetDateTime.parse(value).toInstant();
     } catch (DateTimeParseException exception) {
-      throw CreationProblem.invalid(field);
+      throw ApplicationProblem.invalid(field);
     }
   }
 }

@@ -16,7 +16,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tumipay.api.shared.ApiExceptionHandler;
 import com.tumipay.api.shared.CorrelationIdFilter;
-import com.tumipay.model.creation.CreationProblem;
+import com.tumipay.model.exception.ApplicationProblem;
 import com.tumipay.model.exception.DomainRuleViolation;
 import com.tumipay.model.payin.gateways.PayInReadStore;
 import com.tumipay.model.payin.query.HistoryPage;
@@ -155,9 +155,9 @@ class PayInQueryHttpTest {
     "STORAGE_UNAVAILABLE,503,111"
   })
   void mapsCreationDictionaryWithoutUnsafeFields(
-      CreationProblem.Kind kind, int expectedStatus, String code) throws Exception {
+      ApplicationProblem.Kind kind, int expectedStatus, String code) throws Exception {
     when(store.detail(ID))
-        .thenThrow(new CreationProblem(kind, List.of("cursor", "payer@example.com")));
+        .thenThrow(new ApplicationProblem(kind, List.of("cursor", "payer@example.com")));
     MvcResult result =
         mvc.perform(get(URL + "/" + ID).header("X-Correlation-Id", "synthetic-001"))
             .andExpect(status().is(expectedStatus))

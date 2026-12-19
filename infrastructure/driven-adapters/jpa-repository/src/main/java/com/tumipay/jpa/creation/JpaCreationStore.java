@@ -8,10 +8,10 @@ import com.tumipay.model.asset.gateways.AssetRegistry;
 import com.tumipay.model.creation.AllocationClaim;
 import com.tumipay.model.creation.AllocationLease;
 import com.tumipay.model.creation.CreationOutcome;
-import com.tumipay.model.creation.CreationProblem;
 import com.tumipay.model.creation.CreationRecord;
 import com.tumipay.model.creation.NewPayIn;
 import com.tumipay.model.creation.gateways.CreationStore;
+import com.tumipay.model.exception.ApplicationProblem;
 import com.tumipay.model.payin.DepositAddress;
 import com.tumipay.model.payin.PayIn;
 import com.tumipay.model.payin.PayInChange;
@@ -93,7 +93,7 @@ public final class JpaCreationStore implements CreationStore {
         throw unavailable();
       }
       return find(order.details().merchantId(), order.idempotencyKey())
-          .orElseThrow(() -> new CreationProblem(CreationProblem.Kind.CLIENT_ORDER_CONFLICT));
+          .orElseThrow(() -> new ApplicationProblem(ApplicationProblem.Kind.CLIENT_ORDER_CONFLICT));
     } catch (TransactionException exception) {
       throw unavailable();
     }
@@ -384,7 +384,7 @@ public final class JpaCreationStore implements CreationStore {
     return new CreationOutcome(payInId, CreationOutcome.Status.BUSY, 1);
   }
 
-  private static CreationProblem unavailable() {
-    return new CreationProblem(CreationProblem.Kind.STORAGE_UNAVAILABLE);
+  private static ApplicationProblem unavailable() {
+    return new ApplicationProblem(ApplicationProblem.Kind.STORAGE_UNAVAILABLE);
   }
 }

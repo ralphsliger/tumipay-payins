@@ -4,7 +4,7 @@ import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
 import com.tumipay.api.shared.Envelope;
 import com.tumipay.api.shared.RequestValues;
-import com.tumipay.model.creation.CreationProblem;
+import com.tumipay.model.exception.ApplicationProblem;
 import com.tumipay.model.ledger.MerchantBalance;
 import com.tumipay.usecase.querymerchantbalance.QueryMerchantBalanceUseCase;
 import jakarta.servlet.http.HttpServletRequest;
@@ -31,7 +31,7 @@ public final class MerchantBalanceController {
     RequestValues.query(request, Set.of());
     UUID merchant = RequestValues.identifier(merchantId, "merchant_id");
     if (!assetCode.matches("[A-Z][A-Z0-9]{0,15}")) {
-      throw CreationProblem.invalid("asset_code");
+      throw ApplicationProblem.invalid("asset_code");
     }
     MerchantBalance balance = balances.balance(merchant, assetCode);
     return Envelope.success(

@@ -1,7 +1,7 @@
 package com.tumipay.api.payin;
 
 import com.tumipay.api.shared.RequestValues;
-import com.tumipay.model.creation.CreationProblem;
+import com.tumipay.model.exception.ApplicationProblem;
 import com.tumipay.model.payin.query.HistoryPage;
 import com.tumipay.model.payin.query.TransferPage;
 import java.nio.charset.StandardCharsets;
@@ -28,13 +28,13 @@ public final class PayInCursorCodec {
     }
     String[] parts = decode(value, "h1", parent, 3);
     if (!parts[2].matches("[1-9][0-9]{0,18}")) {
-      throw CreationProblem.invalid("cursor");
+      throw ApplicationProblem.invalid("cursor");
     }
     try {
       long sequence = Long.parseLong(parts[2]);
       return Optional.of(new HistoryPage.Cursor(parent, sequence));
     } catch (NumberFormatException exception) {
-      throw CreationProblem.invalid("cursor");
+      throw ApplicationProblem.invalid("cursor");
     }
   }
 
@@ -48,7 +48,7 @@ public final class PayInCursorCodec {
           new TransferPage.Cursor(
               parent, Instant.parse(parts[2]), RequestValues.identifier(parts[3], "cursor")));
     } catch (IllegalArgumentException | DateTimeParseException exception) {
-      throw CreationProblem.invalid("cursor");
+      throw ApplicationProblem.invalid("cursor");
     }
   }
 
@@ -60,20 +60,20 @@ public final class PayInCursorCodec {
 
   private static String[] decode(String value, String endpoint, UUID parent, int count) {
     if (value.length() > 512 || !value.matches("[A-Za-z0-9_-]+")) {
-      throw CreationProblem.invalid("cursor");
+      throw ApplicationProblem.invalid("cursor");
     }
     try {
       String decoded = new String(Base64.getUrlDecoder().decode(value), StandardCharsets.UTF_8);
       String[] parts = decoded.split("\\|", -1);
       if (!encode(decoded).equals(value) || parts.length != count) {
-        throw CreationProblem.invalid("cursor");
+        throw ApplicationProblem.invalid("cursor");
       }
       if (!parts[0].equals(endpoint) || !parts[1].equals(parent.toString())) {
-        throw CreationProblem.invalid("cursor");
+        throw ApplicationProblem.invalid("cursor");
       }
       return parts;
     } catch (IllegalArgumentException exception) {
-      throw CreationProblem.invalid("cursor");
+      throw ApplicationProblem.invalid("cursor");
     }
   }
 }
