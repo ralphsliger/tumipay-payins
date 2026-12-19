@@ -22,6 +22,7 @@ The summary below covers what the agent generated, what was corrected and how ea
 | 7 Notifications | Transactional outbox, signed webhooks, SSRF-safe egress, retries and redrive, local merchant receiver, Postman collection | 660 tests; Newman |
 | 8 Quality | Independent code review fixes, least-privilege migration role, correlation, index tuning, load test | 678 tests; `EXPLAIN ANALYZE`; two consecutive Newman passes |
 | 9 Delivery | Onboarding README, Postman and Newman runner, dependency patch releases, structured log fields | Clean-checkout verification (see README) |
+| 10 Structure | Responsibility packages in every module, `persistence` module rename, custody HMAC moved into a scoped `RequestBodyAdvice`, centralized JSON naming, Lombok constructors, per-operation use cases, integration tests under `src/test` by tag, egress decompression disabled | 699 tests; golden payload bytes; ArchUnit package rules; clean checkout; Newman |
 
 ## What was corrected
 These are mistakes made by the agent or found in its output, all corrected forward without rewriting history:
@@ -35,6 +36,12 @@ These are mistakes made by the agent or found in its output, all corrected forwa
   - Other medium findings, each fixed with tests.
 - **Missing structured log fields (Phase 9).** The compliance audit found that the specified structured identifiers (order and transaction) were not yet logged. They were added with tests.
 - **Collection and script defects.** Wrong JSON paths, redeclared sandbox variables and transfers timed before their order were defects in test scripts and the Postman collection, not in the product. They were fixed and the runs repeated.
+- **Phase 10 refactoring slips.**
+  - A package-moving script wrote invalid package declarations for classes at the root package. javac accepted them, and the ArchUnit sentinel test caught it before any commit.
+  - An over-broad architecture rule and a premature controller rewrite were narrowed or checked again against the committed code before commit.
+  - The two `usecase` and `custody-simulator` lockfiles had never locked their classpaths. This was found while adding Lombok and fixed in its own commit.
+  - A JSON error handler that the new binding made unreachable was found through coverage and removed.
+  - The regression test for the HttpClient advisory could not reproduce the leak through the sender. The design records that the change is defense in depth, not a reproduced bug.
 - **Incorrect claims.** The agent wrongly attributed notification drain throughput to the scheduler pool size. It also cited a query timing that was absent from the saved evidence. Both claims were withdrawn.
 
 ## Human decisions
@@ -44,7 +51,8 @@ The owner decided the following:
 - The conservative multiple-transfer policy that preserves valid settled credit.
 - Atomic awaiting-to-expired history after an uncredited reorganization past the deadline.
 - Least-privilege deployment.
-- Patch-level dependency updates.
+- Patch-level dependency updates, with no minor or major upgrade without separate evaluation.
+- The Phase 10 structural refactoring, including adopting Lombok for constructor generation.
 - Publishing this log, the sanitized instructions and the Postman deliverables.
 
 ## Limits of this disclosure

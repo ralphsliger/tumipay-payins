@@ -69,7 +69,7 @@ The service must turn that unreliable stream of observations into a correct fina
 | Concern | Choice |
 |---|---|
 | Language / runtime | Java 21 (Gradle toolchain), Gradle Wrapper 8.14.3 |
-| Framework | Spring Boot 3.5.16, Spring MVC (blocking, transactional workload), Spring Data JPA / Hibernate, Spring scheduling, Actuator |
+| Framework | Spring Boot 3.5.16, Spring MVC (blocking, transactional workload), Spring Data JPA / Hibernate, Spring scheduling, Actuator; Lombok only for constructor generation outside the domain |
 | Scaffold | Bancolombia clean-architecture plugin 3.27.0 (`validateStructure` enforced) |
 | Database | PostgreSQL 17.12, Flyway 11.7.2 migrations, `hibernate.ddl-auto=validate` |
 | HTTP egress | Spring `RestClient` over Apache HttpClient 5 with a vetted DNS resolver |
@@ -114,12 +114,12 @@ flowchart TB
   subgraph inbound["Inbound HTTP (api-rest)"]
     filters["CorrelationIdFilter, SecurityHeadersFilter"]
     payinc["PayInController"]
-    custc["CustodyEventController (HMAC before parsing)"]
+    custc["CustodyEventController + CustodySignatureAdvice (HMAC before parsing)"]
     balc["MerchantBalanceController"]
     errors["ApiExceptionHandler, Envelope"]
   end
   subgraph core["Domain and use cases (model, usecase)"]
-    create["CreatePayInUseCase, AllocateDepositAddressUseCase, RecoverPayInCreationUseCase"]
+    create["CreatePayInUseCase, AllocateDepositAddressUseCase, RecoverDepositAllocationsUseCase, ExpireUnpaidPayInsUseCase"]
     query["QueryPayInUseCase, QueryMerchantBalanceUseCase"]
     ingest["IngestCustodyEventUseCase"]
     fold["ProcessCustodyEventsUseCase"]
@@ -177,19 +177,46 @@ flowchart BT
 ```
 
 ```text
-applications/app-service/        Spring Boot main, @Bean composition, schedulers, properties
-domain/model/                    PayIn aggregate, transfers, ledger, money, ports (*/gateways)
-domain/usecase/                  creation, payin, ingestcustodyevent, processcustodyevents,
-                                 querymerchantbalance, dispatchnotifications
-infrastructure/entry-points/api-rest/                 controllers, DTOs, static mappers, error envelope
-infrastructure/driven-adapters/persistence/           JPA, native SQL, Flyway migrations (V1-V6), integration tests
-infrastructure/driven-adapters/custody-simulator/     deterministic CustodyProvider
-infrastructure/driven-adapters/merchant-notification/ signed webhook sender, SSRF-safe egress
-deployment/                      Dockerfiles, PostgreSQL role bootstrap, local merchant receiver
-api/openapi.yaml                 canonical wire contract
+applications/app-service/          com.tumipay
+  config/                          @Bean composition and typed properties
+  scheduler/                       the three scheduled jobs (four schedules)
+  adapter/                         JsonCreationPayloads (stored reply and notification bytes)
+domain/model/                      PayIn aggregate, transfers, ledger, money, ports (*/gateways)
+domain/usecase/                    one package per operation: createpayin, allocatedepositaddress,
+                                   recoverdepositallocations, expireunpaidpayins, querypayin,
+                                   ingestcustodyevent, processcustodyevents, querymerchantbalance,
+                                   dispatchnotifications
+infrastructure/entry-points/api-rest/                 com.tumipay.api
+  controller/  request/  response/  mapper/           HTTP mapping, DTOs, static mappers
+  exception/  security/  filter/  validation/  config/  error envelope, custody HMAC advice, filters
+infrastructure/driven-adapters/persistence/           com.tumipay.persistence
+  adapter/  repository/  entity/  mapper/             port implementations, SQL and locking, JPA entities
+  projection/  payload/  exception/                   read models, payload contracts, lease exceptions
+  src/main/resources/db/migration/                    Flyway migrations V1-V6
+infrastructure/driven-adapters/custody-simulator/     adapter/: deterministic CustodyProvider
+infrastructure/driven-adapters/merchant-notification/ adapter/ security/ exception/ config/: signed webhooks, SSRF-safe egress
+deployment/                        Dockerfiles, PostgreSQL role bootstrap, local merchant receiver
+api/openapi.yaml                   canonical wire contract
 openspec/changes/stablecoin-payins/  canonical behavioral specification
-postman/                         executable collection, synthetic environment, Newman runner
+postman/                           executable collection, synthetic environment, Newman runner
 ```
+
+### Navigating the code
+Every capability follows the same path, so a reader can go from an endpoint to its tests without searching. For example, `POST /api/v1/custody/events`:
+
+| Step | Where |
+|---|---|
+| Endpoint and wire contract | `api/openapi.yaml` |
+| HMAC, size and encoding checks before parsing | `api.security.CustodySignatureAdvice` |
+| Controller (binding, `@Valid`, response) | `api.controller.CustodyEventController` |
+| Request DTO and mapper | `api.request.CustodyEventRequest`, `api.mapper.CustodyEventRequestMapper` |
+| Use case | `usecase.ingestcustodyevent.IngestCustodyEventUseCase` |
+| Domain and port | `model.custodyevent` (`ReceivedCustodyEvent`, `gateways.CustodyEventRepository`) |
+| Persistence adapter | `persistence.adapter.JpaCustodyEventRepository` |
+| Wiring | `config.CustodyEventConfiguration` (app-service) |
+| Tests | `CustodyEventHttpTest` (api-rest), `IngestCustodyEventUseCaseTest` (usecase), `CustodyEventIntegrationTest` (persistence) |
+
+Pay-in creation follows `PayInController` → `CreatePayInUseCase` → `PayIn.create` → `JpaCreationStore`, and the background work follows `scheduler/*Job` → one use case → its port adapter.
 
 ### Internal component rules
 - **Domain (`model`).**
@@ -201,7 +228,10 @@ postman/                         executable collection, synthetic environment, N
   - JPA is used only in `persistence`. Concurrency-critical paths use native SQL with explicit row locks, `SKIP LOCKED` claims and fencing tokens.
   - HTTP egress is used only in `merchant-notification`.
   - Mappers are static utility classes.
-- **Composition.** `app-service` wires every bean through explicit constructors; there is no field injection or `@Autowired`.
+  - Each infrastructure module is organized by responsibility (controller, request, response, mapper, adapter, repository, entity, security and so on), not by feature. ArchUnit keeps controllers, entities and adapters in their packages, and keeps callers outside `persistence` on its adapters and payload contracts.
+- **Composition.** `app-service` wires every bean through constructors; there is no field injection or `@Autowired`.
+  - Constructors that only assign dependencies are generated by Lombok `@RequiredArgsConstructor`, the scaffold's Lombok mode.
+  - Constructors that validate or derive state are written by hand. `@Data` and `@Setter` are rejected by Checkstyle, and the domain model has no Lombok on its classpath.
 - **Logging.** Logs are structured JSON.
   - Each HTTP request carries `correlation_id`. Creation logs `pay_in_id`. Custody intake logs `receipt_id` and `tx_hash`.
   - Each committed fold logs `receipt_id`, `pay_in_id`, `tx_hash`, `disposition` and the resulting `state`. The `receipt_id` ties a worker line to the request that delivered the event.
@@ -214,7 +244,8 @@ postman/                         executable collection, synthetic environment, N
 |---|---|---|
 | `CreatePayInUseCase` | `POST /api/v1/pay-ins` | Validates merchant, deployment and allowlisted webhook. It resolves the idempotency key, then reserves the order, payer, metadata, first history entry, notification and allocation work in one transaction. Then it invokes allocation. |
 | `AllocateDepositAddressUseCase` | Creation and recovery | Claims allocation work with a lease and fencing token, calls `CustodyProvider` outside any transaction, then binds the address or records the failure. |
-| `RecoverPayInCreationUseCase` | Scheduler, every 5 s | Retries due allocations, recovers expired leases and expires unpaid orders (batches of 20). |
+| `RecoverDepositAllocationsUseCase` | Scheduler, every 5 s | Retries due allocations and recovers expired allocation leases (batches of 20). |
+| `ExpireUnpaidPayInsUseCase` | Scheduler, every 5 s | Expires orders past their deadline without an eligible payment (batches of 20). |
 | `QueryPayInUseCase` | `GET /api/v1/pay-ins/{id}` and its sub-resources | Bounded read-only snapshot: order, keyset-paginated transfers and history. |
 | `IngestCustodyEventUseCase` | `POST /api/v1/custody/events` | Rejects events dated more than 60 s in the future. It resolves the deployment and stores the receipt durably, replaying identical bytes and recording conflicting ones. |
 | `ProcessCustodyEventsUseCase` | Scheduler, every 1 s | Claims due receipts, then folds each into transfer, order, ledger and outbox in one transaction, including settlement and reversal. |
@@ -797,7 +828,7 @@ The duplicate `TRANSFER_DETECTED` delivery produced no second receipt, transfer,
 ## 10. Technical decisions
 **Hexagonal architecture and DDD.**
 - **Decision.** `PayIn` is the aggregate that decides every transition and accounting effect. It returns a `PayInChange` instead of mutating storage. Ports (`CustodyProvider`, `CustodyEventWork`, `JournalQuery` and others) live in the model; adapters implement them.
-- **Why.** The financial rules (eligibility, reorg compensation, multiple-transfer policy) are tested as plain Java (276 model tests) and are independent of Spring. A real custody provider replaces only `custody-simulator`.
+- **Why.** The financial rules (eligibility, reorg compensation, multiple-transfer policy) are tested as plain Java (281 model tests) and are independent of Spring. A real custody provider replaces only `custody-simulator`.
 - **Trade-off.** More types and explicit wiring than a layered Spring application, and fold orchestration has to assemble an `EventFold` snapshot for the domain.
 
 **Persistent idempotency.**
@@ -845,14 +876,25 @@ The duplicate `TRANSFER_DETECTED` delivery produced no second receipt, transfer,
 - **Trade-off.** There is no circuit breaker. The bounded batches and the per-order blocking of notifications limit retry amplification.
 
 **HMAC verification.**
-- **Decision.** Inbound: `X-Custody-Signature: sha256=<hex>` is checked over the exact raw body before JSON parsing, with `MessageDigest.isEqual`. Outbound: `X-TumiPay-Signature` is computed over the exact stored bytes with the merchant's key. Secrets come only from environment configuration: at least 32 bytes, never logged, redacted in `toString`.
+- **Decision.** Inbound: `X-Custody-Signature: sha256=<hex>` is checked over the exact raw body before JSON parsing, with `MessageDigest.isEqual`.
+  - A Spring `RequestBodyAdvice` scoped to the custody controller performs the check. It rejects non-identity encodings (415) and bodies over 32768 bytes (413), reads the stream once with that bound, verifies the bytes (401), and hands the same bytes both to Jackson and to durable ingestion.
+  - An empty body is still authenticated before it is rejected. Outbound: `X-TumiPay-Signature` is computed over the exact stored bytes with the merchant's key. Secrets come only from environment configuration: at least 32 bytes, never logged, redacted in `toString`.
 - **Trade-off.** No timestamp is signed. A captured body can be replayed, but replays are idempotent.
 
 **SSRF protection.**
 - **Decision.**
   - `webhook_url` must be HTTPS and its host must be in `WEBHOOK_ALLOWED_HOSTS`.
   - The HttpClient connection manager resolves the host itself and refuses loopback, private, link-local, shared, documentation, multicast and reserved addresses (including IPv4-mapped forms). The vetted address is the one connected to, which defeats DNS rebinding.
-  - Redirects, proxies and automatic retries are disabled, at most 100 response headers are accepted and the response body is never read.
+  - Redirects, proxies, automatic retries and response decompression are disabled, at most 100 response headers are accepted and the response body is never read.
+
+**Framework reuse.**
+- **Decision.** Spring and the JDK provide the infrastructure; nothing is custom:
+  - request binding (`@RequestBody`, Jakarta Bean Validation with `@Valid`);
+  - body interception (`RequestBodyAdvice`), filters (`OncePerRequestFilter`) and error mapping (`@RestControllerAdvice`);
+  - JSON (Jackson, with `snake_case` configured once in `StrictJsonConfiguration`);
+  - outbound HTTP (`RestClient`), transactions (`TransactionTemplate`), scheduling (`@Scheduled`) and HMAC (`javax.crypto.Mac`).
+- **Kept custom, deliberately.** `PublicAddressResolver` (HttpClient has no SSRF policy) and the strict JSON text module (rejects NUL and unpaired surrogates before PostgreSQL would).
+- **Verified.** Golden tests prove that stored creation replies and notification bodies kept their exact bytes when naming was centralized.
 
 **Database role separation.**
 - **Decision.** The bootstrap superuser stays inside the database container. A one-shot Flyway container migrates as the non-superuser owner. The application only holds `tumipay_runtime`.
@@ -1026,15 +1068,20 @@ It exits non-zero on any failed assertion.
 ---
 
 ## 14. Testing strategy
-681 tests run: 578 unit, HTTP and architecture tests, and 103 integration tests against real PostgreSQL 17 through Testcontainers.
+699 tests run: 596 unit, HTTP and architecture tests, and 103 integration tests against real PostgreSQL 17 through Testcontainers.
+
+Every test lives under its module's `src/test`. The real-database classes carry `@PostgreSqlIntegrationTest`, a JUnit tag:
+- `./gradlew test` runs everything except them, without Docker;
+- `./gradlew integrationTest` runs only them;
+- the full gate runs both, each test exactly once, and merges their coverage.
 | Module | Tests | Focus |
 |---|---:|---|
-| `model` | 276 | Every allowed and rejected transition, eligibility, reorg compensation, journal conservation, exact rescaling, timestamp precision |
-| `usecase` | 47 | Orchestration with real domain fixtures and exact-argument mocks, recovery and backoff |
-| `api-rest` | 158 | Standalone MockMvc: contract shapes, validation, HMAC over raw bytes, size limits, error mapping, correlation, structured logs without personal data |
-| `merchant-notification` | 66 | Signing, retry classification, SSRF resolver (private, mapped and reserved ranges), redirects, timeouts against a local HTTP server |
+| `model` | 281 | Every allowed and rejected transition, eligibility, reorg compensation, journal conservation, exact rescaling, timestamp precision |
+| `usecase` | 53 | Orchestration with real domain fixtures and exact-argument mocks, recovery and backoff |
+| `api-rest` | 161 | Standalone MockMvc: contract shapes, validation, HMAC over raw bytes, size limits, error mapping, correlation, structured logs without personal data |
+| `merchant-notification` | 67 | Signing, retry classification, SSRF resolver (private, mapped and reserved ranges), redirects, timeouts against a local HTTP server |
 | `custody-simulator` | 16 | Deterministic allocation and failure modes |
-| `app-service` | 15 | ArchUnit boundaries (no Spring or JPA in domain, no field injection), wiring |
+| `app-service` | 18 | ArchUnit boundaries (no Spring or JPA in domain, no field injection, responsibility packages), wiring |
 | `persistence` (integration) | 103 | Migrations, triggers and grants, runtime-role denials, inbox and outbox claims, fencing, settlement and reversal, concurrency races |
 
 The assessment's minimum scenarios, as integration tests:
@@ -1070,7 +1117,7 @@ It runs:
 - unit, HTTP and architecture tests;
 - PostgreSQL integration tests;
 - the Bancolombia `validateStructure`;
-- Checkstyle rules: explicit types (no `var`), no `@Autowired` or field injection, forbidden test patterns, cyclomatic complexity at most 10;
+- Checkstyle rules: explicit types (no `var`), no `@Autowired` or field injection, no Lombok `@Data` or `@Setter`, forbidden test patterns, cyclomatic complexity at most 10;
 - `verifyQualityRules`, which proves the Checkstyle rules reject known-bad fixtures;
 - google-java-format, strict OpenSpec, OpenAPI lint and merged JaCoCo coverage.
 
@@ -1162,7 +1209,7 @@ Both drain rates are capped by configuration, a batch of 20 per 1 s interval wit
 - **Receiver.** The demo receiver's control endpoint is unauthenticated (local simulation only).
 - **Throughput.** It is capped by worker configuration. A hot order serializes on its row lock. Inbox and outbox tables grow without a retention policy yet.
 - **Dependency scan.** A local Trivy 0.77 scan (vulnerability database downloaded, matching done locally, nothing uploaded) found vulnerable Boot-managed libraries. Patch releases were applied: Jackson 2.21.7, Tomcat 10.1.59, PostgreSQL JDBC 42.7.12. In the executable JAR this left 2 critical, 2 high and 3 medium advisories:
-  - HttpClient 5.5 / HttpCore 5.3 advisories, which need a minor upgrade. The webhook client uses HTTP/1.1, limits response headers and never reads the body.
+  - HttpClient 5.5 / HttpCore 5.3 advisories, which need a minor upgrade. The webhook client uses HTTP/1.1, limits response headers, never reads the body and disables response decompression (the trigger of the HttpClient connection-leak advisory).
   - Spring Framework 6.2 advisories in XsltView, server-sent events and view rendering, which only Framework 7 (Spring Boot 4) fixes. This JSON-only service does not use those features.
   - A Log4j API JSON-encoding advisory. Logging goes through Logback, so it does not apply.
 - **Optional extras not built.** The web3j on-chain reader, the message broker and a circuit breaker.

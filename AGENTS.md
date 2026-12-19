@@ -12,14 +12,23 @@ These are the persistent instructions given to the AI coding agent (Claude Code)
 ## Architecture
 - Java 21, Spring MVC, PostgreSQL, Flyway and the Gradle Wrapper.
 - Generate modules with the official Bancolombia clean-architecture plugin tasks (`generateModel`, `generateUseCase`, `generateEntryPoint`, `generateDrivenAdapter`, `generateHelper`) and never imitate its structure by hand. Keep `validateStructure` passing.
-- The model module has no infrastructure dependencies. The usecase module depends only on model.
+- The model module has no infrastructure dependencies and no Lombok. The usecase module depends only on model; Lombok is compile-only there.
 - Domain and use cases carry no Spring, JPA, HTTP or serialization annotations.
-- Wire explicit constructors in app-service configuration.
+- Wire beans through constructors in app-service configuration.
+- Organize every infrastructure module by responsibility, never by feature, and keep packages predictable:
+  - REST: `controller`, `request`, `response`, `mapper`, `exception`, `security`, `filter`, `validation`, `config`.
+  - Persistence: `adapter`, `repository`, `entity`, `mapper`, `projection`, `payload`, `exception`.
+  - Other adapters: `adapter`, `security`, `exception`, `config`.
+  - app-service: `config`, `scheduler`, `adapter`.
+  - Use cases: one package per operation.
+  - No generic `util`, `helper`, `shared` or empty packages. Make a class public only when another package needs it.
 - JPA belongs only to the persistence adapter. Flyway owns schema evolution.
 
 ## Code
 - Use English, intention-revealing names, short focused methods, guard clauses, and immutable value objects and records where useful. Apply SOLID, KISS and YAGNI, and justify every abstraction and dependency.
 - Use constructor injection only, with private final dependencies. No `@Autowired`, setter or field injection.
+- Use Lombok `@RequiredArgsConstructor` (the scaffold's Lombok mode) for constructors that only assign dependencies. Write constructors that validate or derive state by hand. Never use `@Data` or `@Setter`.
+- Name dependencies after what they are, for example `ingestCustodyEventUseCase`, not `ingestion`.
 - Stateless mappers are final utility classes with static methods. No mapper beans, MapStruct or ModelMapper. Keep API and entity mappers separate.
 - Declare explicit local variable types everywhere, including tests. Never use `var`.
 - Use meaningful domain exceptions, narrow catches and consistent entry-point errors.
@@ -30,6 +39,7 @@ These are the persistent instructions given to the AI coding agent (Claude Code)
 ## Framework reuse
 - Before writing new functionality, check whether Java 21, Spring Boot, existing dependencies or the scaffold already provide it.
 - Prefer Jackson, Jakarta Bean Validation, Spring MVC, Spring `RestClient`, Spring transactions, Spring Data JPA or `JdbcTemplate`, Spring scheduling, Actuator and JDK `javax.crypto.Mac`.
+- Keep controllers thin. Put cross-cutting HTTP concerns in Spring's own extension points (`@RequestBody` with `@Valid`, `OncePerRequestFilter`, `RequestBodyAdvice`, `@RestControllerAdvice`), scoped to the endpoints whose policy they implement. Configure JSON naming once, in the shared Jackson configuration.
 - Never hand-write JSON parsers, HTTP clients, serialization, transaction, validation or scheduling mechanisms.
 - A genuinely necessary custom component needs a recorded justification of why the alternatives fall short.
 
@@ -45,6 +55,7 @@ These are the persistent instructions given to the AI coding agent (Claude Code)
 
 ## Tests
 - Use JUnit 5, Mockito, AssertJ and PostgreSQL Testcontainers.
+- Put every test under its module's `src/test`. Real-database classes carry the `@PostgreSqlIntegrationTest` tag. `test` excludes them, so unit tests never start PostgreSQL. `integrationTest` runs only them, and coverage merges both.
 - Never use `@SpringBootTest`, H2, wildcard Mockito matchers, lenient or deep stubs, mocked domain objects or reflection tests.
 - Use exact arguments or captors, real readable fixtures, an injected `Clock` and standalone MockMvc.
 - Concurrency tests use independent transactions and connections, latches or barriers, and bounded futures with propagated failures, never `Thread.sleep`.
