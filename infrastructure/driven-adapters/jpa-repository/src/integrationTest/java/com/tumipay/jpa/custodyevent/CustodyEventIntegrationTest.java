@@ -11,9 +11,7 @@ import com.tumipay.model.custodyevent.CustodyReceipt;
 import com.tumipay.model.custodyevent.EventLease;
 import com.tumipay.model.money.MinorUnits;
 import com.tumipay.model.payin.AddressAllocation;
-import com.tumipay.model.payin.DepositAddress;
 import com.tumipay.model.payin.PayInState;
-import com.tumipay.model.payin.gateways.CustodyProvider;
 import com.tumipay.model.payin.query.PayInDetails;
 import com.tumipay.model.transfer.ChainAddress;
 import com.tumipay.model.transfer.TransferIdentity;
@@ -89,7 +87,7 @@ class CustodyEventIntegrationTest {
   @Test
   void detectionThenThresholdConfirmationAdvancesOrderWithHistoryAndNotifications()
       throws SQLException {
-    create(ORDER);
+    database.createAllocatedOrder(ORDER);
 
     ingest(event("detected", CustodyEventType.TRANSFER_DETECTED, 3, FIRST_SEEN));
     processDue();
@@ -118,7 +116,7 @@ class CustodyEventIntegrationTest {
 
   @Test
   void identicalRedeliveryReusesTheOriginalReceipt() throws SQLException {
-    create(ORDER);
+    database.createAllocatedOrder(ORDER);
     CustodyEvent detection = event("detected", CustodyEventType.TRANSFER_DETECTED, 3, FIRST_SEEN);
 
     CustodyReceipt first = ingest(detection);
@@ -134,7 +132,7 @@ class CustodyEventIntegrationTest {
 
   @Test
   void concurrentIdenticalDeliveriesStoreOneReceipt() throws Exception {
-    create(ORDER);
+    database.createAllocatedOrder(ORDER);
     CustodyEvent detection = event("detected", CustodyEventType.TRANSFER_DETECTED, 3, FIRST_SEEN);
     database.clock.set(FIRST_SEEN);
     CountDownLatch start = new CountDownLatch(1);
@@ -164,7 +162,7 @@ class CustodyEventIntegrationTest {
 
   @Test
   void changedBytesForTheSameEventIdentifierRecordConflictAndHoldTheOwner() throws SQLException {
-    create(ORDER);
+    database.createAllocatedOrder(ORDER);
     CustodyEvent detection = event("detected", CustodyEventType.TRANSFER_DETECTED, 3, FIRST_SEEN);
     CustodyReceipt original = ingest(detection);
     processDue();
@@ -187,7 +185,7 @@ class CustodyEventIntegrationTest {
 
   @Test
   void conflictAfterConfirmationHoldsTheConfirmedOrder() throws SQLException {
-    create(ORDER);
+    database.createAllocatedOrder(ORDER);
     CustodyEvent detection = event("detected", CustodyEventType.TRANSFER_DETECTED, 3, FIRST_SEEN);
     ingest(detection);
     ingest(event("confirmed", CustodyEventType.CONFIRMATIONS_UPDATED, 12, LATER));
@@ -208,7 +206,7 @@ class CustodyEventIntegrationTest {
 
   @Test
   void differentEventIdentifiersForOneTransferProjectASingleTransfer() throws SQLException {
-    create(ORDER);
+    database.createAllocatedOrder(ORDER);
 
     ingest(event("first-id", CustodyEventType.TRANSFER_DETECTED, 3, FIRST_SEEN));
     ingest(event("second-id", CustodyEventType.TRANSFER_DETECTED, 3, FIRST_SEEN));
@@ -220,7 +218,7 @@ class CustodyEventIntegrationTest {
 
   @Test
   void confirmationsBeforeOlderDetectionDoNotRegress() throws SQLException {
-    create(ORDER);
+    database.createAllocatedOrder(ORDER);
 
     ingest(event("confirmed", CustodyEventType.CONFIRMATIONS_UPDATED, 12, LATER));
     processDue();
@@ -235,7 +233,7 @@ class CustodyEventIntegrationTest {
 
   @Test
   void uncreditedReorganizationReturnsOrderToAwaitingPayment() throws SQLException {
-    create(ORDER);
+    database.createAllocatedOrder(ORDER);
 
     ingest(event("detected", CustodyEventType.TRANSFER_DETECTED, 3, FIRST_SEEN));
     processDue();
@@ -250,7 +248,7 @@ class CustodyEventIntegrationTest {
 
   @Test
   void reorganizedUnsettledOrderExpiresWhenDue() throws SQLException {
-    create(ORDER);
+    database.createAllocatedOrder(ORDER);
     ingest(event("detected", CustodyEventType.TRANSFER_DETECTED, 3, FIRST_SEEN));
     processDue();
     ingest(event("reorged", CustodyEventType.TRANSFER_REORGED, 3, LATER));
@@ -270,7 +268,7 @@ class CustodyEventIntegrationTest {
 
   @Test
   void onTimeDetectedPaymentIsNotExpiredAtTheDeadline() throws SQLException {
-    create(ORDER);
+    database.createAllocatedOrder(ORDER);
     ingest(event("detected", CustodyEventType.TRANSFER_DETECTED, 3, FIRST_SEEN));
     processDue();
 
@@ -281,7 +279,7 @@ class CustodyEventIntegrationTest {
 
   @Test
   void reorganizationAcceptedBeforeProcessingBlocksLaterConfirmation() throws SQLException {
-    create(ORDER);
+    database.createAllocatedOrder(ORDER);
 
     ingest(event("reorged", CustodyEventType.TRANSFER_REORGED, 0, FIRST_SEEN));
     ingest(event("confirmed", CustodyEventType.CONFIRMATIONS_UPDATED, 64, LATER));
@@ -297,9 +295,9 @@ class CustodyEventIntegrationTest {
     UUID underpaid = new UUID(0, 11);
     UUID overpaid = new UUID(0, 12);
     UUID late = new UUID(0, 13);
-    create(underpaid);
-    create(overpaid);
-    create(late);
+    database.createAllocatedOrder(underpaid);
+    database.createAllocatedOrder(overpaid);
+    database.createAllocatedOrder(late);
     database.clock.set(PostgreSqlCreationFixture.START.plusSeconds(1900));
 
     ingest(observation(underpaid, "under", "99999999", OCCURRED_AT, 1));
@@ -316,7 +314,7 @@ class CustodyEventIntegrationTest {
 
   @Test
   void secondTransferToTheSameAddressHoldsWithoutAggregation() throws SQLException {
-    create(ORDER);
+    database.createAllocatedOrder(ORDER);
 
     ingest(event("first", CustodyEventType.TRANSFER_DETECTED, 3, FIRST_SEEN));
     processDue();
@@ -326,7 +324,7 @@ class CustodyEventIntegrationTest {
             CustodyEventType.TRANSFER_DETECTED,
             TransferIdentity.evm("ETHEREUM", "0x" + "b".repeat(64), 1),
             ChainAddress.evm("ETHEREUM", SOURCE),
-            ChainAddress.evm("ETHEREUM", addressOf(ORDER)),
+            ChainAddress.evm("ETHEREUM", PostgreSqlCreationFixture.addressOf(ORDER)),
             Optional.of("USDC"),
             Optional.empty(),
             MinorUnits.parse("100000000"),
@@ -342,7 +340,7 @@ class CustodyEventIntegrationTest {
 
   @Test
   void expiredOrderStillRecordsOnTimeTransferAccepted() throws SQLException {
-    create(ORDER);
+    database.createAllocatedOrder(ORDER);
     ingest(event("confirmed", CustodyEventType.CONFIRMATIONS_UPDATED, 12, LATER));
     expireAtDeadline();
 
@@ -368,7 +366,7 @@ class CustodyEventIntegrationTest {
     twoAttempts.processDue();
     String quarantined = statuses().getFirst();
     database.clock.advance(Duration.ofMinutes(5));
-    create(ORDER);
+    database.createAllocatedOrder(ORDER);
     processDue();
 
     assertThat(retrying).isEqualTo("PENDING:AWAITING_ADDRESS");
@@ -402,14 +400,14 @@ class CustodyEventIntegrationTest {
 
   @Test
   void unknownTokenOnTheOrderNetworkHoldsTheOrder() throws SQLException {
-    create(ORDER);
+    database.createAllocatedOrder(ORDER);
     ingest(
         new CustodyEvent(
             "unknown-token",
             CustodyEventType.TRANSFER_DETECTED,
             TransferIdentity.evm("ETHEREUM", "0x" + "d".repeat(64), 0),
             ChainAddress.evm("ETHEREUM", SOURCE),
-            ChainAddress.evm("ETHEREUM", addressOf(ORDER)),
+            ChainAddress.evm("ETHEREUM", PostgreSqlCreationFixture.addressOf(ORDER)),
             Optional.empty(),
             Optional.of(ChainAddress.evm("ETHEREUM", "0x" + "9".repeat(40))),
             MinorUnits.parse("100000000"),
@@ -426,7 +424,7 @@ class CustodyEventIntegrationTest {
 
   @Test
   void staleLeaseCannotCommitAfterAnotherWorkerReclaims() throws SQLException {
-    create(ORDER);
+    database.createAllocatedOrder(ORDER);
     ingest(event("confirmed", CustodyEventType.CONFIRMATIONS_UPDATED, 12, LATER));
     JpaCustodyEventWork work = database.eventWork(8);
     EventLease stale = work.claimDue(1).getFirst();
@@ -444,7 +442,7 @@ class CustodyEventIntegrationTest {
 
   @Test
   void abandonedFinalAttemptBecomesExhaustedAndKeepsItsWork() throws SQLException {
-    create(ORDER);
+    database.createAllocatedOrder(ORDER);
     ingest(event("confirmed", CustodyEventType.CONFIRMATIONS_UPDATED, 12, LATER));
     JpaCustodyEventWork work = database.eventWork(1);
     work.claimDue(1);
@@ -459,7 +457,7 @@ class CustodyEventIntegrationTest {
 
   @Test
   void runtimeRoleCannotRewriteOrDeleteAcceptedEvidence() throws SQLException {
-    create(ORDER);
+    database.createAllocatedOrder(ORDER);
     ingest(event("detected", CustodyEventType.TRANSFER_DETECTED, 3, FIRST_SEEN));
 
     assertThatThrownBy(() -> database.executeAsRuntime("UPDATE custody_event SET body = '\\x00'"))
@@ -515,7 +513,7 @@ class CustodyEventIntegrationTest {
         type,
         TransferIdentity.evm("ETHEREUM", "0x" + "a".repeat(64), 0),
         ChainAddress.evm("ETHEREUM", SOURCE),
-        ChainAddress.evm("ETHEREUM", addressOf(ORDER)),
+        ChainAddress.evm("ETHEREUM", PostgreSqlCreationFixture.addressOf(ORDER)),
         Optional.of("USDC"),
         Optional.empty(),
         MinorUnits.parse("100000000"),
@@ -532,7 +530,7 @@ class CustodyEventIntegrationTest {
         CustodyEventType.CONFIRMATIONS_UPDATED,
         TransferIdentity.evm("ETHEREUM", "0x" + "e".repeat(64), logIndex),
         ChainAddress.evm("ETHEREUM", SOURCE),
-        ChainAddress.evm("ETHEREUM", addressOf(order)),
+        ChainAddress.evm("ETHEREUM", PostgreSqlCreationFixture.addressOf(order)),
         Optional.of("USDC"),
         Optional.empty(),
         MinorUnits.parse(amount),
@@ -551,22 +549,5 @@ class CustodyEventIntegrationTest {
         database.text(
             "SELECT string_agg(status || ':' || coalesce(disposition, 'null'), ',' ORDER BY received_at, event_id) FROM custody_event");
     return List.of(joined.split(","));
-  }
-
-  private static void create(UUID id) {
-    database
-        .creator(provider(), id, 30)
-        .execute(database.details("order-" + id, OptionalInt.empty()), "key-" + id);
-  }
-
-  private static String addressOf(UUID id) {
-    return "0x00000000" + id.toString().replace("-", "");
-  }
-
-  private static CustodyProvider provider() {
-    return (id, merchant, deployment) ->
-        new AddressAllocation.Allocated(
-            new DepositAddress(
-                id, "SIMULATED_CUSTODY", new ChainAddress("ETHEREUM", addressOf(id))));
   }
 }

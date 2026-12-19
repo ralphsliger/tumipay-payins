@@ -12,11 +12,14 @@ import com.tumipay.model.creation.CreationDetails;
 import com.tumipay.model.creation.NewPayIn;
 import com.tumipay.model.creation.PayerDetails;
 import com.tumipay.model.money.MinorUnits;
+import com.tumipay.model.payin.AddressAllocation;
+import com.tumipay.model.payin.DepositAddress;
 import com.tumipay.model.payin.PayIn;
 import com.tumipay.model.payin.PayInSnapshot;
 import com.tumipay.model.payin.PayInTerms;
 import com.tumipay.model.payin.PayInTransition;
 import com.tumipay.model.payin.gateways.CustodyProvider;
+import com.tumipay.model.transfer.ChainAddress;
 import com.tumipay.usecase.creation.AllocateDepositAddressUseCase;
 import com.tumipay.usecase.creation.CreatePayInUseCase;
 import com.tumipay.usecase.creation.CreationFingerprint;
@@ -146,6 +149,30 @@ public final class PostgreSqlCreationFixture implements AutoCloseable {
         defaultMinutes);
   }
 
+  public void createAllocatedOrder(UUID id) {
+    creator(allocatingProvider(), id, 30)
+        .execute(details("order-" + id, OptionalInt.empty()), "key-" + id);
+  }
+
+  public static String addressOf(UUID id) {
+    return "0x00000000" + id.toString().replace("-", "");
+  }
+
+  public static CustodyProvider allocatingProvider() {
+    return (id, merchant, deployment) ->
+        new AddressAllocation.Allocated(
+            new DepositAddress(
+                id, "SIMULATED_CUSTODY", new ChainAddress("ETHEREUM", addressOf(id))));
+  }
+
+  public Connection ownerConnection() throws SQLException {
+    return owner.getConnection();
+  }
+
+  public Connection runtimeConnection() throws SQLException {
+    return runtime.getConnection();
+  }
+
   public CreationDetails details(String clientOrderId, OptionalInt expiration) {
     return new CreationDetails(
         MERCHANT_ID,
@@ -193,8 +220,6 @@ public final class PostgreSqlCreationFixture implements AutoCloseable {
             transfer_guard, custody_event, custody_event_conflict CASCADE
         """);
     execute("UPDATE asset_network SET active = TRUE");
-    execute(
-        "UPDATE asset_network SET max_amount = ? WHERE asset_code = 'USDC'", MinorUnits.MAX_VALUE);
     execute(
         "UPDATE network SET enabled = TRUE, required_confirmations = 12 WHERE code = 'ETHEREUM'");
     factory.unwrap(SessionFactory.class).getStatistics().clear();

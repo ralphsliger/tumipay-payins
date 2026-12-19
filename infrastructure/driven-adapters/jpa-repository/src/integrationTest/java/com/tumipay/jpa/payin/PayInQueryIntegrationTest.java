@@ -125,7 +125,7 @@ class PayInQueryIntegrationTest {
   }
 
   @Test
-  void boundedExpiryRecordsHistoryAndNotificationIntentWithoutLedgerTables() throws SQLException {
+  void boundedExpiryRecordsHistoryAndNotificationIntentWithoutAccounting() throws SQLException {
     RecoverPayInCreationUseCase recovery =
         new RecoverPayInCreationUseCase(
             database.store,
@@ -143,7 +143,7 @@ class PayInQueryIntegrationTest {
     assertThat(
             database.count("SELECT count(*) FROM outbox_notification WHERE pay_in_id = ?", ORDER))
         .isEqualTo(3);
-    assertThat(database.count("SELECT count(*) FROM pg_tables WHERE tablename LIKE 'journal%'"))
+    assertThat(database.count("SELECT count(*) FROM journal_entry WHERE pay_in_id = ?", ORDER))
         .isZero();
   }
 

@@ -90,8 +90,7 @@ class PayInCreationIntegrationTest {
     byte[] original = database.store.storedReply(ORDER).body();
     database.clock.advance(Duration.ofHours(1));
     database.store.expireUnpaid(ORDER, order -> order.expire(database.clock.instant()));
-    database.execute(
-        "UPDATE asset_network SET active = FALSE, max_amount = 1 WHERE id = ?", deploymentId());
+    database.execute("UPDATE asset_network SET active = FALSE WHERE id = ?", deploymentId());
     database.execute(
         "UPDATE merchant SET active = FALSE WHERE id = ?", PostgreSqlCreationFixture.MERCHANT_ID);
     try {

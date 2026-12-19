@@ -88,7 +88,7 @@ class PostgreSqlFoundationIntegrationTest {
   void shouldApplyAndValidateFlywayMigrationsWithoutOrmSchemaGeneration() {
     flyway.validate();
 
-    assertThat(flyway.info().applied()).hasSize(3);
+    assertThat(flyway.info().applied()).hasSize(4);
     assertThat(flyway.info().pending()).isEmpty();
     assertThat(entityManagerFactory.isOpen()).isTrue();
   }
