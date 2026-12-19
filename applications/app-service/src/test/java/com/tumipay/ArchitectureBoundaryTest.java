@@ -1,5 +1,6 @@
 package com.tumipay;
 
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noFields;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -29,7 +30,7 @@ class ArchitectureBoundaryTest {
         .contains(
             "com.tumipay.MainApplication",
             "com.tumipay.api.contract.OpenApiController",
-            "com.tumipay.persistence.registry.JpaAssetRegistry");
+            "com.tumipay.persistence.adapter.JpaAssetRegistry");
   }
 
   @Test
@@ -69,6 +70,45 @@ class ArchitectureBoundaryTest {
         .should()
         .dependOnClassesThat()
         .resideInAPackage("com.tumipay.usecase..")
+        .check(productionClasses);
+  }
+
+  @Test
+  void shouldWireOnlyPersistenceAdaptersAndPayloadContracts() {
+    noClasses()
+        .that()
+        .resideOutsideOfPackage("com.tumipay.persistence..")
+        .should()
+        .dependOnClassesThat()
+        .resideInAnyPackage(
+            "com.tumipay.persistence.repository..",
+            "com.tumipay.persistence.entity..",
+            "com.tumipay.persistence.mapper..",
+            "com.tumipay.persistence.projection..",
+            "com.tumipay.persistence.exception..")
+        .check(productionClasses);
+  }
+
+  @Test
+  void shouldKeepPersistenceResponsibilitiesInTheirPackages() {
+    classes()
+        .that()
+        .areAnnotatedWith("jakarta.persistence.Entity")
+        .should()
+        .resideInAPackage("com.tumipay.persistence.entity")
+        .check(productionClasses);
+    noClasses()
+        .that()
+        .resideInAnyPackage(
+            "com.tumipay.persistence.repository..",
+            "com.tumipay.persistence.entity..",
+            "com.tumipay.persistence.mapper..",
+            "com.tumipay.persistence.projection..",
+            "com.tumipay.persistence.payload..",
+            "com.tumipay.persistence.exception..")
+        .should()
+        .dependOnClassesThat()
+        .resideInAPackage("com.tumipay.persistence.adapter")
         .check(productionClasses);
   }
 

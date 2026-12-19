@@ -5,8 +5,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tumipay.api.payin.PayInApiMapper;
 import com.tumipay.model.payin.PayInSnapshot;
 import com.tumipay.model.payin.PayInTransition;
-import com.tumipay.persistence.creation.CreationPayloads;
-import com.tumipay.persistence.creation.StoredCreationReply;
+import com.tumipay.persistence.payload.CreationPayloads;
+import com.tumipay.persistence.payload.StoredCreationReply;
 import java.util.UUID;
 
 final class JsonCreationPayloads implements CreationPayloads {

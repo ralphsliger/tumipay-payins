@@ -1,10 +1,10 @@
 package com.tumipay.config;
 
 import com.tumipay.api.custodyevent.CustodySignatureVerifier;
-import com.tumipay.persistence.creation.CreationPayloads;
-import com.tumipay.persistence.custodyevent.JpaCustodyEventRepository;
-import com.tumipay.persistence.custodyevent.JpaCustodyEventWork;
-import com.tumipay.persistence.registry.JpaAssetRegistry;
+import com.tumipay.persistence.adapter.JpaAssetRegistry;
+import com.tumipay.persistence.adapter.JpaCustodyEventRepository;
+import com.tumipay.persistence.adapter.JpaCustodyEventWork;
+import com.tumipay.persistence.payload.CreationPayloads;
 import com.tumipay.usecase.ingestcustodyevent.IngestCustodyEventUseCase;
 import com.tumipay.usecase.processcustodyevents.ProcessCustodyEventsUseCase;
 import jakarta.persistence.EntityManager;

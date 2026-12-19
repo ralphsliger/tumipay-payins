@@ -1,8 +1,8 @@
 package com.tumipay.config;
 
-import com.tumipay.persistence.ledger.JpaJournalQuery;
-import com.tumipay.persistence.registry.JpaAssetRegistry;
-import com.tumipay.persistence.registry.JpaMerchantDirectory;
+import com.tumipay.persistence.adapter.JpaAssetRegistry;
+import com.tumipay.persistence.adapter.JpaJournalQuery;
+import com.tumipay.persistence.adapter.JpaMerchantDirectory;
 import com.tumipay.usecase.querymerchantbalance.QueryMerchantBalanceUseCase;
 import jakarta.persistence.EntityManager;
 import org.springframework.context.annotation.Bean;
