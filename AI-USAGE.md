@@ -1,0 +1,53 @@
+# AI assistance log
+
+This repository was built with an AI coding agent: Claude (Anthropic) through Claude Code, working under the persistent instructions in [AGENTS.md](AGENTS.md). A human owner defined the scope, approved every phase boundary and made the material business decisions. The agent wrote specifications, code, tests and documentation, and ran the verification commands. Commits carry the owner's identity without AI trailers. This log is the disclosure.
+
+The summary below covers what the agent generated, what was corrected and how each result was validated. It contains no prompts, session transcripts or agent configuration.
+
+## How the agent was used
+- **Specification first.** Every phase started with an OpenSpec change (proposal, design, requirements and scenarios) and the OpenAPI contract. These were validated with `openspec validate --strict` and Redocly before code. Owner approval was required before the first code generation and at each phase boundary.
+- **Generated, not imitated, scaffold.** The modules, models, use cases, entry points and driven adapters were created with the official Bancolombia plugin tasks, then adapted to the project standards. `validateStructure` stays in the quality gate.
+- **Independent review.** Read-only reviewer agents audited the specification, the pure domain and the complete implementation. Each finding was checked against the actual code before acting. Some findings were rejected after verification, and the reasons were recorded.
+- **Executable evidence only.** A step counted as done only after the full Gradle gate passed (unit, standalone HTTP, architecture and real PostgreSQL Testcontainers tests, formatting, Checkstyle and coverage) and was checked by its exit code. Compose smoke runs and Newman runs on freshly created stacks complemented the gate.
+
+## What the agent produced, phase by phase
+| Phase | Generated | Validated by |
+|---|---|---|
+| 1 Specification | Requirements analysis, OpenSpec change, OpenAPI contract, data model and conceptual diagrams | Strict OpenSpec and OpenAPI lint |
+| 2 Foundation | Generated scaffold, Java 21 / Spring MVC / JPA / Flyway foundation, registry schema, CI workflow, quality gates | Full gate with PostgreSQL tests; Compose smoke |
+| 3 Domain | Immutable money, transfer, pay-in lifecycle, journal and balance model with explicit transitions | 236 domain tests; independent review |
+| 4 Creation | Idempotent creation, fenced address allocation, custody simulator, bounded queries | 434 tests |
+| 5 Custody events | HMAC-authenticated inbox, transfer guards, out-of-order folding, quarantine | 508 tests, concurrency races |
+| 6 Ledger | Database-enforced double-entry journal, settlement and reversal, ledger-derived balances | Direct-SQL and runtime-role constraint tests, concurrent settlement and reversal |
+| 7 Notifications | Transactional outbox, signed webhooks, SSRF-safe egress, retries and redrive, local merchant receiver, Postman collection | 660 tests; Newman |
+| 8 Quality | Independent code review fixes, least-privilege migration role, correlation, index tuning, load test | 678 tests; `EXPLAIN ANALYZE`; two consecutive Newman passes |
+| 9 Delivery | Onboarding README, Postman and Newman runner, dependency patch releases, structured log fields | Clean-checkout verification (see README) |
+
+## What was corrected
+These are mistakes made by the agent or found in its output, all corrected forward without rewriting history:
+- **Over-built code.** The owner rejected a hand-written request reader and an unnecessary custom HTTP approach. They were replaced with Spring MVC binding, strict Jackson settings and Spring `RestClient`. Framework reuse then became a permanent rule.
+- **Gate misread.** Commit `2b46a1c` was recorded after the agent read filtered build output instead of the exit code, so its quality gates had actually failed. It was fixed in `0ef7028`, and commits have been gated on exit codes ever since.
+- **Specification order.** A few behaviors were implemented before they were specified, for example rejecting text PostgreSQL cannot store, the 415 response and two simulation-receiver details. They were specified afterwards and recorded under "Specification provenance" in `design.md`, never backdated. A specification statement about deeply nested bodies was disproved by a new test and corrected.
+- **Review findings (Phase 8).**
+  - The application held the migration superuser credentials. Migrations now run as a separate non-superuser owner.
+  - Settlements were not bound to a recorded transfer. Migration V6 now requires it.
+  - Unexpected errors were not logged, and expected constraint conflicts leaked key values into logs. Both are fixed.
+  - Other medium findings, each fixed with tests.
+- **Missing structured log fields (Phase 9).** The compliance audit found that the specified structured identifiers (order and transaction) were not yet logged. They were added with tests.
+- **Collection and script defects.** Wrong JSON paths, redeclared sandbox variables and transfers timed before their order were defects in test scripts and the Postman collection, not in the product. They were fixed and the runs repeated.
+- **Incorrect claims.** The agent wrongly attributed notification drain throughput to the scheduler pool size. It also cited a query timing that was absent from the saved evidence. Both claims were withdrawn.
+
+## Human decisions
+The owner decided the following:
+- Simulated Ethereum and Polygon USDC/USDT scope.
+- Treating a reorganized transfer identity as terminal.
+- The conservative multiple-transfer policy that preserves valid settled credit.
+- Atomic awaiting-to-expired history after an uncredited reorganization past the deadline.
+- Least-privilege deployment.
+- Patch-level dependency updates.
+- Publishing this log, the sanitized instructions and the Postman deliverables.
+
+## Limits of this disclosure
+- No hosted CI run is claimed until GitHub Actions has actually run.
+- Performance figures are single local runs, not production capacity.
+- AI review supplemented, but did not replace, owner review.

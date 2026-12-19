@@ -31,7 +31,8 @@ jobs:
           import subprocess
           paths = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
           markdown = [p for p in paths if p.lower().endswith((".md", ".markdown", ".mdx", ".mdown"))]
-          unexpected = [p for p in markdown if p != "README.md" and not p.startswith("openspec/changes/")]
+          public = {"README.md", "AGENTS.md", "AI-USAGE.md"}
+          unexpected = [p for p in markdown if p not in public and not p.startswith("openspec/changes/")]
           assert not unexpected, unexpected
           assert "openspec/config.yaml" not in paths
           PY

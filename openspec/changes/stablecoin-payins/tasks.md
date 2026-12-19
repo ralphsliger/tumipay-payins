@@ -39,10 +39,10 @@
 ## 8. Quality and delivery — dependent on 7
 - [x] 8.1 Execute all mandatory/extra unit and real PostgreSQL tests, architecture/format/static/security/coverage gates and measured query/resource review (P08).
 - [x] 8.2 Perform independent actual-code Principal review and fix findings with tests, preserving spec consistency.
-- [ ] 8.3 Deliver runnable Compose/blank env template/README/curl-HMAC/diagrams/GitHub Actions and proposed production deployment runbook.
+- [x] 8.3 Deliver runnable Compose/blank env template/README/curl-HMAC/diagrams/GitHub Actions and proposed production deployment runbook.
 - [x] 8.5 Apply the Phase 8 corrections: separate least-privilege migration, management port, correlation and error logging, independent workers, measured claim/index improvements, V6 settlement-transfer binding and repeated-conflict handling, each with tests.
 - [ ] 8.4 Execute clean-environment verification, final requirement/test audit and public defense/AI-disclosure/quality reports (P09).
 ## 9. Delivery — dependent on 8
 - [x] 9.1 Apply patch-level security updates for vulnerable Boot-managed runtime libraries found by a local dependency scan; record remaining advisories.
 - [x] 9.2 Publish the executable Postman collection, synthetic environment and Newman runner under postman/.
-- [ ] 9.3 Publish the onboarding README, sanitized persistent agent instructions and AI usage log; align the CI artifact check.
+- [x] 9.3 Publish the onboarding README, sanitized persistent agent instructions and AI usage log; align the CI artifact check.
