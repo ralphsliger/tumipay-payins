@@ -5,8 +5,13 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 public final class RequestValues {
+  public static final String CORRELATION_HEADER = "X-Correlation-Id";
+  static final String CORRELATION_ATTRIBUTE = RequestValues.class.getName() + ".correlation";
+  private static final Pattern SAFE_CORRELATION = Pattern.compile("[A-Za-z0-9._:-]{1,64}");
+
   private RequestValues() {}
 
   public static UUID identifier(String value, String field) {
@@ -41,8 +46,11 @@ public final class RequestValues {
   }
 
   public static String correlation(HttpServletRequest request) {
-    String provided = request.getHeader("X-Correlation-Id");
-    if (provided != null && provided.matches("[A-Za-z0-9._:-]{1,64}")) {
+    if (request.getAttribute(CORRELATION_ATTRIBUTE) instanceof String resolved) {
+      return resolved;
+    }
+    String provided = request.getHeader(CORRELATION_HEADER);
+    if (provided != null && SAFE_CORRELATION.matcher(provided).matches()) {
       return provided;
     }
     return UUID.randomUUID().toString();

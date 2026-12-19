@@ -101,6 +101,7 @@ class MerchantBalanceHttpTest {
         read(mvc.perform(get(URL + "DAI")).andExpect(status().isNotFound()).andReturn());
 
     assertThat(json.get("response_code").asText()).isEqualTo("112");
+    assertThat(json.get("payload").get("error").asText()).isEqualTo("RESOURCE_NOT_FOUND");
   }
 
   @Test

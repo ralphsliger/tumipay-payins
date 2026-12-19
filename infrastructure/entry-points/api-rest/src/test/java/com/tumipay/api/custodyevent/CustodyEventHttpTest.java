@@ -222,6 +222,17 @@ class CustodyEventHttpTest {
   }
 
   @Test
+  void blockNumberBeyondTheSignedRangeIsAnInvalidField() throws Exception {
+    String body =
+        EVENT.replace("\"block_number\":\"100\"", "\"block_number\":\"9999999999999999999\"");
+
+    mvc.perform(signed(body))
+        .andExpect(status().isBadRequest())
+        .andExpect(content().string(containsString("\"fields\":[\"block_number\"]")));
+    verifyNoInteractions(repository);
+  }
+
+  @Test
   void namesTheInvalidFieldWithoutEchoingItsValue() throws Exception {
     String body = EVENT.replace("\"amount\":\"100000000\"", "\"amount\":\"12.5\"");
 

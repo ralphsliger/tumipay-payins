@@ -26,10 +26,18 @@ final class CustodyEventRequestMapper {
         Optional.ofNullable(request.assetCode()),
         Optional.ofNullable(request.tokenContract()).map(token -> ChainAddress.evm(network, token)),
         MinorUnits.parse(request.amount()),
-        Long.parseLong(request.blockNumber()),
+        blockNumber(request.blockNumber()),
         request.confirmations(),
         instant(request.occurredAt(), "occurred_at"),
         instant(request.eventAt(), "event_at"));
+  }
+
+  private static long blockNumber(String value) {
+    try {
+      return Long.parseLong(value);
+    } catch (NumberFormatException exception) {
+      throw CreationProblem.invalid("block_number");
+    }
   }
 
   private static Instant instant(String value, String field) {

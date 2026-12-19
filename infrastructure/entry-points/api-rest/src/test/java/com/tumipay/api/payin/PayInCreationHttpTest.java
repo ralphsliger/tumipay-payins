@@ -253,6 +253,14 @@ class PayInCreationHttpTest {
   }
 
   @Test
+  void numberBeyondTheParserLimitIsAnInvalidRequestNotTooLarge() throws Exception {
+    String body = "{\"expiration_minutes\":1" + "0".repeat(80) + "}";
+    MvcResult result = mvc.perform(request(body)).andExpect(status().isBadRequest()).andReturn();
+    assertThat(result.getResponse().getContentAsString()).contains("\"response_code\":\"100\"");
+    verifyNoInteractions(store);
+  }
+
+  @Test
   void rejectsNestedStructureWhereSchemaExpectsValueBeforeParserBound() throws Exception {
     String nested = "{\"metadata\":" + "[".repeat(8) + "]".repeat(8) + "}";
     MvcResult result = mvc.perform(request(nested)).andExpect(status().isBadRequest()).andReturn();

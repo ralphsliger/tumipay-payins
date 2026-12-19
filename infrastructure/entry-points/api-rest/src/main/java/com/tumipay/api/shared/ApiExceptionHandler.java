@@ -14,10 +14,14 @@ import java.io.IOException;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.HttpMediaTypeNotAcceptableException;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.servlet.NoHandlerFoundException;
@@ -25,6 +29,13 @@ import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 @RestControllerAdvice
 public final class ApiExceptionHandler {
+  private static final Logger LOGGER = LoggerFactory.getLogger(ApiExceptionHandler.class);
+  private static final ErrorSpec INVALID_REQUEST =
+      new ErrorSpec(400, "100", "Invalid request", "INVALID_REQUEST");
+  private static final ErrorSpec RESOURCE_NOT_FOUND =
+      new ErrorSpec(404, "112", "Resource not found", "RESOURCE_NOT_FOUND");
+  private static final ErrorSpec REQUEST_TOO_LARGE =
+      new ErrorSpec(413, "113", "Request too large", "REQUEST_TOO_LARGE");
   private static final Set<String> SAFE_FIELDS =
       Set.of(
           "body",
@@ -71,7 +82,7 @@ public final class ApiExceptionHandler {
   public ResponseEntity<?> creation(CreationProblem problem, HttpServletRequest request) {
     ErrorSpec spec =
         switch (problem.kind()) {
-          case INVALID_REQUEST -> new ErrorSpec(400, "100", "Invalid request", "INVALID_REQUEST");
+          case INVALID_REQUEST -> INVALID_REQUEST;
           case MERCHANT_NOT_FOUND ->
               new ErrorSpec(404, "102", "Merchant not found", "MERCHANT_NOT_FOUND");
           case UNSUPPORTED_ASSET_NETWORK ->
@@ -83,7 +94,7 @@ public final class ApiExceptionHandler {
               new ErrorSpec(409, "104", "Client order conflict", "CLIENT_ORDER_CONFLICT");
           case PAY_IN_NOT_FOUND ->
               new ErrorSpec(404, "106", "Pay-in not found", "PAY_IN_NOT_FOUND");
-          case ASSET_NOT_FOUND -> new ErrorSpec(404, "112", "Asset not found", "ASSET_NOT_FOUND");
+          case ASSET_NOT_FOUND -> RESOURCE_NOT_FOUND;
           case STORAGE_UNAVAILABLE ->
               new ErrorSpec(503, "111", "Storage unavailable", "STORAGE_UNAVAILABLE");
         };
@@ -96,33 +107,26 @@ public final class ApiExceptionHandler {
   @ExceptionHandler(HttpMessageNotReadableException.class)
   public ResponseEntity<?> unreadable(
       HttpMessageNotReadableException exception, HttpServletRequest request) {
-    if (exception.getMostSpecificCause() instanceof StreamConstraintsException) {
-      return response(
-          new ErrorSpec(413, "113", "Request too large", "REQUEST_TOO_LARGE"), request, List.of());
+    if (exception.getMostSpecificCause() instanceof StreamConstraintsException constraint
+        && exceedsDocumentLength(constraint)) {
+      return response(REQUEST_TOO_LARGE, request, List.of());
     }
-    return response(
-        new ErrorSpec(400, "100", "Invalid request", "INVALID_REQUEST"),
-        request,
-        List.of(rejectedField(exception.getCause())));
+    return response(INVALID_REQUEST, request, List.of(rejectedField(exception.getCause())));
   }
 
   @ExceptionHandler(JsonProcessingException.class)
   public ResponseEntity<?> unreadableEvent(
       JsonProcessingException exception, HttpServletRequest request) {
-    if (exception instanceof StreamConstraintsException) {
-      return response(
-          new ErrorSpec(413, "113", "Request too large", "REQUEST_TOO_LARGE"), request, List.of());
+    if (exception instanceof StreamConstraintsException constraint
+        && exceedsDocumentLength(constraint)) {
+      return response(REQUEST_TOO_LARGE, request, List.of());
     }
-    return response(
-        new ErrorSpec(400, "100", "Invalid request", "INVALID_REQUEST"),
-        request,
-        List.of(rejectedField(exception)));
+    return response(INVALID_REQUEST, request, List.of(rejectedField(exception)));
   }
 
   @ExceptionHandler(CustodyEventTooLarge.class)
   public ResponseEntity<?> tooLarge(HttpServletRequest request) {
-    return response(
-        new ErrorSpec(413, "113", "Request too large", "REQUEST_TOO_LARGE"), request, List.of());
+    return response(REQUEST_TOO_LARGE, request, List.of());
   }
 
   @ExceptionHandler(InvalidCustodySignature.class)
@@ -147,22 +151,38 @@ public final class ApiExceptionHandler {
         List.of());
   }
 
-  @ExceptionHandler({DomainRuleViolation.class, IllegalArgumentException.class, IOException.class})
+  @ExceptionHandler({DomainRuleViolation.class, IOException.class})
   public ResponseEntity<?> invalid(HttpServletRequest request) {
+    return response(INVALID_REQUEST, request, List.of());
+  }
+
+  @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+  public ResponseEntity<?> methodNotAllowed(HttpServletRequest request) {
     return response(
-        new ErrorSpec(400, "100", "Invalid request", "INVALID_REQUEST"), request, List.of());
+        new ErrorSpec(405, "100", "Method not allowed", "INVALID_REQUEST"), request, List.of());
+  }
+
+  @ExceptionHandler(HttpMediaTypeNotAcceptableException.class)
+  public ResponseEntity<?> notAcceptable(HttpServletRequest request) {
+    return response(
+        new ErrorSpec(406, "100", "Not acceptable", "INVALID_REQUEST"), request, List.of());
   }
 
   @ExceptionHandler({NoResourceFoundException.class, NoHandlerFoundException.class})
   public ResponseEntity<?> missing(HttpServletRequest request) {
-    return response(
-        new ErrorSpec(404, "112", "Resource not found", "RESOURCE_NOT_FOUND"), request, List.of());
+    return response(RESOURCE_NOT_FOUND, request, List.of());
   }
 
   @ExceptionHandler(RuntimeException.class)
-  public ResponseEntity<?> internal(HttpServletRequest request) {
+  public ResponseEntity<?> internal(RuntimeException failure, HttpServletRequest request) {
+    LOGGER.error(
+        "Unexpected failure for correlation {}", RequestValues.correlation(request), failure);
     return response(
         new ErrorSpec(500, "114", "Internal error", "INTERNAL_ERROR"), request, List.of());
+  }
+
+  private static boolean exceedsDocumentLength(StreamConstraintsException constraint) {
+    return constraint.getMessage() != null && constraint.getMessage().startsWith("Document length");
   }
 
   private static String rejectedField(Throwable cause) {

@@ -9,11 +9,13 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tumipay.api.shared.ApiExceptionHandler;
+import com.tumipay.api.shared.CorrelationIdFilter;
 import com.tumipay.model.creation.CreationProblem;
 import com.tumipay.model.exception.DomainRuleViolation;
 import com.tumipay.model.payin.gateways.PayInReadStore;
@@ -47,6 +49,7 @@ class PayInQueryHttpTest {
                     new QueryPayInUseCase(store),
                     mock(CreationReplies.class)))
             .setControllerAdvice(new ApiExceptionHandler())
+            .addFilters(new CorrelationIdFilter())
             .build();
   }
 
@@ -194,5 +197,46 @@ class PayInQueryHttpTest {
         mvc.perform(get(URL + "/" + ID)).andExpect(status().isBadRequest()).andReturn();
     assertThat(result.getResponse().getContentAsString())
         .doesNotContain("sensitive", "payer@example.com");
+  }
+
+  @Test
+  void echoesTheCallerCorrelationIdInHeaderAndErrorBody() throws Exception {
+    when(store.detail(ID)).thenThrow(new IllegalStateException("defect"));
+    MvcResult result =
+        mvc.perform(get(URL + "/" + ID).header("X-Correlation-Id", "checkout-42"))
+            .andExpect(status().isInternalServerError())
+            .andReturn();
+    JsonNode json = new ObjectMapper().readTree(result.getResponse().getContentAsByteArray());
+    assertThat(result.getResponse().getHeader("X-Correlation-Id")).isEqualTo("checkout-42");
+    assertThat(json.get("payload").get("correlation_id").asText()).isEqualTo("checkout-42");
+  }
+
+  @Test
+  void generatedCorrelationIdIsTheSameInHeaderAndErrorBody() throws Exception {
+    MvcResult result =
+        mvc.perform(get(URL + "/not-a-uuid")).andExpect(status().isBadRequest()).andReturn();
+    JsonNode json = new ObjectMapper().readTree(result.getResponse().getContentAsByteArray());
+    assertThat(result.getResponse().getHeader("X-Correlation-Id"))
+        .isEqualTo(json.get("payload").get("correlation_id").asText());
+  }
+
+  @Test
+  void serverSideIllegalArgumentIsAnInternalErrorNotAClientError() throws Exception {
+    when(store.detail(ID)).thenThrow(new IllegalArgumentException("unknown stored state"));
+    MvcResult result =
+        mvc.perform(get(URL + "/" + ID)).andExpect(status().isInternalServerError()).andReturn();
+    assertThat(result.getResponse().getContentAsString())
+        .contains("\"response_code\":\"114\"")
+        .doesNotContain("unknown stored state");
+  }
+
+  @Test
+  void unsupportedMethodUsesTheErrorEnvelope() throws Exception {
+    MvcResult result =
+        mvc.perform(post(URL + "/" + ID)).andExpect(status().isMethodNotAllowed()).andReturn();
+    assertThat(result.getResponse().getContentAsString())
+        .contains("\"response_code\":\"100\"")
+        .contains("\"error\":\"INVALID_REQUEST\"");
+    assertThat(result.getResponse().getHeader("X-Correlation-Id")).isNotBlank();
   }
 }
