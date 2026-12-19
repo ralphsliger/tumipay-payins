@@ -157,11 +157,7 @@ public record PayInChange(
 
   private static void validateJournalTerms(
       PayIn payIn, JournalEntry entry, SettlementReference reference) {
-    if (!entry.payInId().equals(payIn.id())
-        || !entry.transfer().equals(reference.transfer())
-        || !entry.merchantId().equals(payIn.terms().merchantId())
-        || !entry.amount().equals(payIn.terms().expectedAmount())
-        || !entry.deployment().sameDenominationAs(payIn.terms().asset().deployment())) {
+    if (!payIn.journalMatchesTerms(entry, reference.transfer())) {
       throw new DomainRuleViolation("Journal must exactly match payment terms");
     }
   }

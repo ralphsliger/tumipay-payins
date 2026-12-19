@@ -402,15 +402,19 @@ public final class PayIn {
 
   private void requireSettlementTerms(JournalEntry entry, TransferIdentity identity) {
     if (entry.kind() != EntryKind.SETTLEMENT
-        || !entry.payInId().equals(id())
-        || !entry.transfer().equals(identity)
-        || !entry.merchantId().equals(terms().merchantId())
-        || !entry.deployment().sameDenominationAs(terms().asset().deployment())
-        || !entry.amount().equals(terms().expectedAmount())
+        || !journalMatchesTerms(entry, identity)
         || entry.recordedAt().isBefore(terms().createdAt())) {
       throw new LedgerInvariantViolation(
           "Settlement journal must exactly match order terms and transfer identity");
     }
+  }
+
+  boolean journalMatchesTerms(JournalEntry entry, TransferIdentity transfer) {
+    return entry.payInId().equals(id())
+        && entry.transfer().equals(transfer)
+        && entry.merchantId().equals(terms().merchantId())
+        && entry.deployment().sameDenominationAs(terms().asset().deployment())
+        && entry.amount().equals(terms().expectedAmount());
   }
 
   private void requireOwnership(TransferFacts facts) {
