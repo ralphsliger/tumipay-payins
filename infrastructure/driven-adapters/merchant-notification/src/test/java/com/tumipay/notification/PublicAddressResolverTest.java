@@ -33,6 +33,7 @@ class PublicAddressResolverTest {
         "255.255.255.255",
         "::",
         "::1",
+        "::7f00:1",
         "::ffff:127.0.0.1",
         "::ffff:10.0.0.1",
         "64:ff9b::a00:1",

@@ -29,15 +29,17 @@ public final class JpaOperationalBacklog {
     return count("SELECT count(*) FROM custody_event WHERE status = :status", status);
   }
 
-  public long oldestDueNotificationSeconds() {
+  public long oldestPendingNotificationSeconds() {
     Number seconds =
         (Number)
             entityManager
                 .createNativeQuery(
                     """
-                    SELECT coalesce(floor(extract(epoch FROM (:now - min(next_attempt_at)))), 0)
-                    FROM notification_delivery
-                    WHERE status = 'PENDING' AND next_attempt_at <= :now
+                    SELECT coalesce(floor(extract(epoch FROM (:now - min(h.changed_at)))), 0)
+                    FROM notification_delivery d
+                    JOIN outbox_notification o ON o.id = d.notification_id
+                    JOIN state_history h ON h.id = o.history_id
+                    WHERE d.status = 'PENDING'
                     """)
                 .setParameter("now", clock.instant())
                 .getSingleResult();

@@ -25,7 +25,7 @@ public final class PublicAddressResolver implements DnsResolver {
           Block.of("198.51.100.0", 24),
           Block.of("203.0.113.0", 24),
           Block.of("224.0.0.0", 3),
-          Block.of("::", 127),
+          Block.of("::", 96),
           Block.of("64:ff9b::", 96),
           Block.of("64:ff9b:1::", 48),
           Block.of("100::", 64),

@@ -3,6 +3,7 @@ package com.tumipay.jpa.notification;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.tumipay.jpa.fixture.PostgreSqlCreationFixture;
+import com.tumipay.jpa.operations.JpaOperationalBacklog;
 import com.tumipay.model.custodyevent.CustodyEvent;
 import com.tumipay.model.custodyevent.CustodyEventType;
 import com.tumipay.model.money.MinorUnits;
@@ -135,6 +136,22 @@ class NotificationDispatchIntegrationTest {
             database.text(
                 "SELECT string_agg(outcome || ':' || failure_category, ',') FROM notification_attempt WHERE outcome <> 'DELIVERED'"))
         .isEqualTo("FAILED:HTTP_STATUS");
+  }
+
+  @Test
+  void backlogExposesStoppedAndWaitingWorkWithTheOldestPendingAge() {
+    database.createAllocatedOrder(ORDER);
+    merchant = new ScriptedMerchant(delivery -> DeliveryResult.ofStatus(410));
+    dispatcher().dispatchDue();
+    database.clock.set(PostgreSqlCreationFixture.START.plus(Duration.ofMinutes(10)));
+    JpaOperationalBacklog backlog =
+        new JpaOperationalBacklog(database.entityManager, database.clock);
+
+    assertThat(backlog.notifications("FAILED")).isEqualTo(1);
+    assertThat(backlog.notifications("PENDING")).isEqualTo(1);
+    assertThat(backlog.notifications("EXHAUSTED")).isZero();
+    assertThat(backlog.custodyEvents("QUARANTINED")).isZero();
+    assertThat(backlog.oldestPendingNotificationSeconds()).isEqualTo(600);
   }
 
   @Test

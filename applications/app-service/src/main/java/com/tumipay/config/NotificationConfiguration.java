@@ -79,9 +79,9 @@ public class NotificationConfiguration {
           .register(registry);
     }
     Gauge.builder(
-            "tumipay.notifications.oldest.due.age",
+            "tumipay.notifications.oldest.pending.age",
             backlog,
-            JpaOperationalBacklog::oldestDueNotificationSeconds)
+            JpaOperationalBacklog::oldestPendingNotificationSeconds)
         .baseUnit("seconds")
         .register(registry);
     return backlog;
