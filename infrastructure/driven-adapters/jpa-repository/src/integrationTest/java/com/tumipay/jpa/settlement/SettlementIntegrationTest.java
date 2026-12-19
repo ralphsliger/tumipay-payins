@@ -192,6 +192,64 @@ class SettlementIntegrationTest {
   }
 
   @Test
+  void conflictAfterSettlementHoldsTheOrderWithoutReversingTheCredit() throws SQLException {
+    UUID claimed = new UUID(0, 102);
+    database.createAllocatedOrder(ORDER);
+    database.createAllocatedOrder(claimed);
+    CustodyEvent confirmation =
+        event(ORDER, "confirmed", CustodyEventType.CONFIRMATIONS_UPDATED, 12, FIRST_SEEN);
+    ingest(confirmation);
+    processDue(worker(20));
+
+    ingestion.ingest(claimingDestinationOf(confirmation, claimed), body("changed bytes"));
+    processDue(worker(20));
+
+    PayInDetails details = database.queries.detail(ORDER);
+    assertThat(details.order().state()).isEqualTo(PayInState.ON_HOLD);
+    assertThat(details.order().holdReasons())
+        .containsExactly(HoldReason.CONFLICTING_TRANSFER_FACTS);
+    assertThat(database.text("SELECT string_agg(kind, ',') FROM journal_entry"))
+        .isEqualTo("SETTLEMENT");
+    assertThat(
+            database.text("SELECT settlement_entry_id IS NOT NULL FROM pay_in WHERE id = ?", ORDER))
+        .isEqualTo("true");
+    assertThat(liabilityNet()).isEqualTo(AMOUNT);
+    assertThat(database.queries.detail(claimed).order().state())
+        .isEqualTo(PayInState.AWAITING_PAYMENT);
+  }
+
+  @Test
+  void conflictClaimingAnotherOrderAddressNeitherCreditsNorBlocksThatOrder() throws SQLException {
+    UUID claimed = new UUID(0, 103);
+    database.createAllocatedOrder(ORDER);
+    database.createAllocatedOrder(claimed);
+    CustodyEvent detection =
+        event(ORDER, "detected", CustodyEventType.TRANSFER_DETECTED, 3, FIRST_SEEN);
+    ingest(detection);
+    processDue(worker(20));
+    ingestion.ingest(claimingDestinationOf(detection, claimed), body("changed bytes"));
+    processDue(worker(20));
+    long creditsAfterConflict = journalCount();
+
+    ingest(event(ORDER, "confirmed", CustodyEventType.CONFIRMATIONS_UPDATED, 12, LATER));
+    ingest(event(claimed, "own", CustodyEventType.CONFIRMATIONS_UPDATED, 12, LATER));
+    processDue(worker(20));
+
+    assertThat(creditsAfterConflict).isZero();
+    assertThat(database.queries.detail(ORDER).order().state()).isEqualTo(PayInState.ON_HOLD);
+    assertThat(journalCount(ORDER)).isZero();
+    assertThat(database.queries.detail(claimed).order().state()).isEqualTo(PayInState.SETTLED);
+    assertThat(journalCount(claimed)).isEqualTo(1);
+    assertThat(
+            database.text(
+                "SELECT transaction_hash FROM journal_entry WHERE pay_in_id = ?", claimed))
+        .isEqualTo(
+            event(claimed, "own", CustodyEventType.CONFIRMATIONS_UPDATED, 12, LATER)
+                .identity()
+                .transactionHash());
+  }
+
+  @Test
   void failureAfterPostingRollsBackTheWholeSettlement() throws SQLException {
     database.createAllocatedOrder(ORDER);
     ingest(event(ORDER, "detected", CustodyEventType.TRANSFER_DETECTED, 3, FIRST_SEEN));
@@ -376,6 +434,22 @@ class SettlementIntegrationTest {
       database.clock.set(event.eventAt());
     }
     ingestion.ingest(event, body(event.eventId() + "|" + event.destination().value()));
+  }
+
+  private static CustodyEvent claimingDestinationOf(CustodyEvent original, UUID claimedOrder) {
+    return new CustodyEvent(
+        original.eventId(),
+        original.type(),
+        original.identity(),
+        original.source(),
+        ChainAddress.evm("ETHEREUM", PostgreSqlCreationFixture.addressOf(claimedOrder)),
+        original.assetCode(),
+        original.tokenContract(),
+        original.amount(),
+        original.blockNumber(),
+        original.confirmations(),
+        original.occurredAt(),
+        original.eventAt());
   }
 
   private static byte[] body(String value) {
