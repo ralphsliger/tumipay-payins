@@ -37,3 +37,8 @@ Merchant balance SHALL equal credits minus debits of merchant liability postings
 #### Scenario: Bounded exact balance projection
 - **WHEN** liability nets are read for one merchant/asset
 - **THEN** aggregate by original decimal precision into at most78 distinct groups before exact domain rescaling; preserve zero and totals larger than one transfer's uint256 cap, reject foreign-scope or negative net evidence, and never round or clamp an accounting inconsistency.
+### Requirement: Settlement uses the originally agreed deployment
+An order SHALL settle only in the deployment, decimals and maximum amount snapshotted at creation. PostgreSQL SHALL keep a registered deployment's identity and denomination immutable and bind each order to it; rehydration SHALL reject a mismatch instead of settling.
+#### Scenario: Registry denomination changed after creation
+- **WHEN** a deployment's decimals or maximum amount differ from an order's snapshot
+- **THEN** PostgreSQL rejects the change, and any inconsistent order fails rehydration without posting accounting.

@@ -46,7 +46,7 @@ Ingestion SHALL atomically register matching terminal reorgs, immutable-fact con
 - **WHEN** a distinct transfer to the same address is durably accepted but not folded
 - **THEN** settlement waits for semantic evaluation and cannot bypass the no-aggregation/multiple-transfer policy.
 ### Requirement: Canonical identity owns routing and conflict handling
-Original transfer ownership SHALL be immutable and resolved before trusting a later claimed destination. Same-provider-event-ID changed bytes SHALL guard original identity/owner and any relevant newly claimed routing, durably block the original owner and retain conflict work. First-receipt uniqueness losers SHALL roll back all tentative effects and retry from the immutable winning receipt.
+Original transfer ownership SHALL be immutable and resolved before trusting a later claimed destination. Same-provider-event-ID changed bytes SHALL guard the original identity/owner, durably block the original owner, retain conflict work and store the duplicate's exact bytes with its normalized claimed facts for reconciliation. First-receipt uniqueness losers SHALL roll back all tentative effects and retry from the immutable winning receipt.
 #### Scenario: Changed destination during settlement
 - **WHEN** an accepted identity originally routed to order A is reasserted with destination B while A attempts to settle
 - **THEN** A is protected by the conflict barrier, B is not falsely assigned ownership and no reversed lock acquisition or partial tentative effects survive.
@@ -55,3 +55,13 @@ Address attachment SHALL serialize with observation acceptance via the permanent
 #### Scenario: Last unknown-address attempt races attachment
 - **WHEN** a final unresolved attempt and address attachment acquire locks in either order
 - **THEN** the event is requeued or resolves the new association; no completed wakeup can strand it permanently, and terminal/conflict blockers remain intact.
+### Requirement: Claimed destinations in conflicts are evidence only
+A changed duplicate's claimed destination SHALL NOT be trusted or assigned the identity, and SHALL NOT change the eligibility of that destination's order, which settles only its own distinct identity.
+#### Scenario: Conflict claims another order's address
+- **WHEN** a changed duplicate of an identity owned by order A claims order B's address
+- **THEN** A stays blocked, the claim is stored for reconciliation and B's own payment remains evaluated on its own identity.
+### Requirement: Unresolved receipts block settlement
+Settlement SHALL be evaluated under the transfer and address guards that ingestion also holds, and SHALL be deferred while any other receipt routed to the order address is PENDING, EXHAUSTED or QUARANTINED UNKNOWN_ADDRESS.
+#### Scenario: Unresolved receipts defer settlement
+- **WHEN** an order reaches its confirmation threshold while another receipt routed to its address is unresolved
+- **THEN** the order may become CONFIRMED but no settlement is posted until the fold of a later receipt finds none unresolved, and exhaustion alone never enables it.
