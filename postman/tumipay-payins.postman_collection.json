@@ -662,6 +662,140 @@
           ]
         },
         {
+          "name": "Compressed custody event is 415 before it is read",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Encoding",
+                "value": "gzip"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/custody/events",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"event_id\":\"{{run_id}}-s03-compressed\",\"event_type\":\"CONFIRMATIONS_UPDATED\",\"network_code\":\"ETHEREUM\",\"tx_hash\":\"{{s01_tx}}\",\"log_index\":0,\"from_address\":\"0x1111111111111111111111111111111111111111\",\"to_address\":\"{{s01_address}}\",\"asset_code\":\"USDC\",\"amount\":\"100000000\",\"block_number\":\"100\",\"confirmations\":30,\"occurred_at\":\"{{s01_created_at}}\",\"event_at\":\"{{event_at}}\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('415', () => pm.response.to.have.status(415));",
+                  "pm.test('code 100', () => pm.expect(pm.response.json().response_code).to.eql('100'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Oversized custody event is 413/113 before authentication",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Raw-Replay",
+                "value": "true"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/custody/events",
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.request.body.raw = JSON.stringify({ event_id: pm.variables.get('run_id') + '-s03-oversized', padding: 'x'.repeat(33000) });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('413', () => pm.response.to.have.status(413));",
+                  "pm.test('code 113', () => pm.expect(pm.response.json().response_code).to.eql('113'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Empty unsigned custody event is 401",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/custody/events",
+            "body": {
+              "mode": "raw",
+              "raw": ""
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('401', () => pm.response.to.have.status(401));",
+                  "pm.test('code 107', () => pm.expect(pm.response.json().response_code).to.eql('107'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Authenticated custody event with an invalid field names it",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/custody/events",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"event_id\":\"{{run_id}}-s03-invalid-field\",\"event_type\":\"CONFIRMATIONS_UPDATED\",\"network_code\":\"ETHEREUM\",\"tx_hash\":\"{{s01_tx}}\",\"log_index\":0,\"from_address\":\"0x1111111111111111111111111111111111111111\",\"to_address\":\"{{s01_address}}\",\"asset_code\":\"USDC\",\"amount\":\"100000000\",\"block_number\":\"100\",\"confirmations\":-1,\"occurred_at\":\"{{s01_created_at}}\",\"event_at\":\"{{event_at}}\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400', () => pm.response.to.have.status(400));",
+                  "pm.test('code 100', () => pm.expect(pm.response.json().response_code).to.eql('100'));",
+                  "pm.test('names only the invalid field', () => pm.expect(pm.response.json().payload.fields).to.eql(['confirmations']));"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Decimal amount instead of minor units is 400/100",
           "request": {
             "method": "POST",

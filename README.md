@@ -1021,7 +1021,7 @@ Role passwords apply only when a volume is first created. To change them, rotate
 
 ## 13. Postman and Newman
 `postman/` contains the executable deliverables:
-- `tumipay-payins.postman_collection.json`: 14 folders and 85 requests with assertions.
+- `tumipay-payins.postman_collection.json`: 14 folders and 89 requests with assertions.
 - `local-synthetic.postman_environment.json`: synthetic values only; the secret is empty.
 - `run-newman.sh`.
 
@@ -1030,7 +1030,7 @@ Role passwords apply only when a volume is first created. To change them, rotate
 | 00 | Setup and baseline balance |
 | 01 | Successful lifecycle and settlement, notifications and balance |
 | 02 | Idempotent creation replay and duplicate events |
-| 03 | Validation errors and invalid signatures |
+| 03 | Validation errors; custody events with an invalid signature, a compressed, oversized or empty body, or an invalid field |
 | 04 | Out-of-order events |
 | 05 / 06 | Underpayment / overpayment |
 | 07 | Multiple transfers to one address |
