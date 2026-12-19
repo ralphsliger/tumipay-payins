@@ -1,6 +1,5 @@
 package com.tumipay.api.exception;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.exc.StreamConstraintsException;
 import com.fasterxml.jackson.databind.JsonMappingException;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
@@ -116,16 +115,6 @@ public final class ApiExceptionHandler {
       return response(REQUEST_TOO_LARGE, request, List.of());
     }
     return response(INVALID_REQUEST, request, List.of(rejectedField(exception.getCause())));
-  }
-
-  @ExceptionHandler(JsonProcessingException.class)
-  public ResponseEntity<?> unreadableEvent(
-      JsonProcessingException exception, HttpServletRequest request) {
-    if (exception instanceof StreamConstraintsException constraint
-        && exceedsDocumentLength(constraint)) {
-      return response(REQUEST_TOO_LARGE, request, List.of());
-    }
-    return response(INVALID_REQUEST, request, List.of(rejectedField(exception)));
   }
 
   @ExceptionHandler(MethodArgumentNotValidException.class)
