@@ -137,6 +137,25 @@ class ArchitectureBoundaryTest {
   }
 
   @Test
+  void shouldServeJsonWithoutServerRenderedViewsOrEventStreams() {
+    noClasses()
+        .should()
+        .dependOnClassesThat()
+        .resideInAPackage("org.springframework.web.servlet.view..")
+        .orShould()
+        .dependOnClassesThat()
+        .areAssignableTo("org.springframework.web.servlet.View")
+        .orShould()
+        .dependOnClassesThat()
+        .areAssignableTo("org.springframework.web.servlet.ModelAndView")
+        .orShould()
+        .dependOnClassesThat()
+        .areAssignableTo(
+            "org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter")
+        .check(productionClasses);
+  }
+
+  @Test
   void shouldRejectFieldInjection() {
     noFields()
         .should()
