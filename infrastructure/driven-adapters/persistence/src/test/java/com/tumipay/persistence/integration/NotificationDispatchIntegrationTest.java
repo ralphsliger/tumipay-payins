@@ -1,6 +1,7 @@
 package com.tumipay.persistence.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 import com.tumipay.model.custodyevent.CustodyEvent;
 import com.tumipay.model.custodyevent.CustodyEventType;
@@ -21,8 +22,11 @@ import com.tumipay.persistence.fixture.PostgreSqlIntegrationTest;
 import com.tumipay.usecase.dispatchnotifications.DispatchNotificationsUseCase;
 import com.tumipay.usecase.ingestcustodyevent.IngestCustodyEventUseCase;
 import com.tumipay.usecase.processcustodyevents.ProcessCustodyEventsUseCase;
+import jakarta.persistence.QueryTimeoutException;
 import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -196,6 +200,50 @@ class NotificationDispatchIntegrationTest {
     assertThat(merchant.sent().getFirst().leaseToken()).isEqualTo(abandoned.leaseToken() + 1);
     assertThat(merchant.sent().getFirst().notificationId()).isEqualTo(abandoned.notificationId());
     assertThat(database.count("SELECT count(*) FROM notification_attempt")).isEqualTo(2);
+  }
+
+  @Test
+  void cycleThatExceedsItsTransactionDeadlineRollsBackAndTheNextCycleDeliversOnce()
+      throws SQLException {
+    database.createAllocatedOrder(ORDER);
+    Throwable failure = dispatchWhileLocked("notification_delivery");
+    String afterFailure = statuses(ORDER);
+    long leasedAfterFailure =
+        database.count("SELECT count(*) FROM notification_delivery WHERE lease_token > 0");
+
+    DispatchNotificationsUseCase.DispatchReport recovered = dispatcher().dispatchDue();
+
+    assertThat(failure).isInstanceOf(QueryTimeoutException.class);
+    assertThat(afterFailure).isEqualTo("1:PENDING:0,2:PENDING:0");
+    assertThat(leasedAfterFailure).isZero();
+    assertThat(recovered.sent()).isEqualTo(2);
+    assertThat(merchant.sequences()).containsExactly(1L, 2L);
+    assertThat(statuses(ORDER)).isEqualTo("1:DELIVERED:1,2:DELIVERED:1");
+  }
+
+  @Test
+  void completionThatExceedsItsDeadlineIsRecoveredByLeaseExpiryAndResentWithItsIdentity()
+      throws SQLException {
+    database.createAllocatedOrder(ORDER);
+    Throwable failure = dispatchWhileLocked("notification_attempt");
+    String afterFailure = statuses(ORDER);
+    long attemptsAfterFailure = database.count("SELECT count(*) FROM notification_attempt");
+    int beforeExpiry = dispatcher().dispatchDue().sent();
+
+    database.clock.advance(LEASE);
+    DispatchNotificationsUseCase.DispatchReport recovered = dispatcher().dispatchDue();
+
+    assertThat(failure).isInstanceOf(QueryTimeoutException.class);
+    assertThat(afterFailure).isEqualTo("1:IN_FLIGHT:1,2:PENDING:0");
+    assertThat(attemptsAfterFailure).isZero();
+    assertThat(beforeExpiry).isZero();
+    assertThat(recovered.sent()).isEqualTo(2);
+    assertThat(merchant.sequences()).containsExactly(1L, 1L, 2L);
+    assertThat(merchant.sent().get(1).notificationId())
+        .isEqualTo(merchant.sent().getFirst().notificationId());
+    assertThat(merchant.sent().get(1).leaseToken())
+        .isEqualTo(merchant.sent().getFirst().leaseToken() + 1);
+    assertThat(statuses(ORDER)).isEqualTo("1:DELIVERED:2,2:DELIVERED:1");
   }
 
   @Test
@@ -381,6 +429,18 @@ class NotificationDispatchIntegrationTest {
         database.text(
             "SELECT notification_id FROM notification_delivery WHERE pay_in_id = ? AND sequence = 1",
             ORDER));
+  }
+
+  private Throwable dispatchWhileLocked(String table) throws SQLException {
+    try (Connection blocker = database.ownerConnection()) {
+      blocker.setAutoCommit(false);
+      try (Statement statement = blocker.createStatement()) {
+        statement.execute("LOCK TABLE " + table + " IN ACCESS EXCLUSIVE MODE");
+      }
+      Throwable failure = catchThrowable(() -> dispatcher().dispatchDue());
+      blocker.rollback();
+      return failure;
+    }
   }
 
   private static String statuses(UUID order) throws SQLException {
