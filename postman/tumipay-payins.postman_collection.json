@@ -1311,6 +1311,280 @@
               }
             }
           ]
+        },
+        {
+          "name": "Create order whose confirmations share one event_at",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{run_id}}-s04e"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/pay-ins",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"merchant_id\": \"{{merchant_id}}\",\n  \"client_order_id\": \"{{run_id}}-s04e\",\n  \"expected_amount\": \"100000000\",\n  \"asset_code\": \"USDC\",\n  \"network_code\": \"ETHEREUM\",\n  \"country_code\": \"CO\",\n  \"webhook_url\": \"https://{{webhook_host}}/tumipay/events\",\n  \"payer\": {\n    \"document_type\": \"SYNTHETIC\",\n    \"document_number\": \"TEST-0001\",\n    \"full_name\": \"Synthetic Payer\",\n    \"email\": \"payer@example.com\"\n  }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "const p = pm.response.json().payload;",
+                  "pm.collectionVariables.set('s04e_id', p.pay_in_id);",
+                  "pm.collectionVariables.set('s04e_address', p.deposit_address);",
+                  "pm.collectionVariables.set('s04e_created_at', p.created_at);",
+                  "pm.collectionVariables.set('s04e_expires_at', p.expires_at);",
+                  "pm.collectionVariables.set('s04e_tx', '0x' + require('crypto-js').lib.WordArray.random(32).toString());",
+                  "pm.test('awaiting payment with instructions', () => pm.expect(p.state).to.eql('AWAITING_PAYMENT'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Detection with 3 confirmations",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/custody/events",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"event_id\":\"{{run_id}}-s04e-detected\",\"event_type\":\"TRANSFER_DETECTED\",\"network_code\":\"ETHEREUM\",\"tx_hash\":\"{{s04e_tx}}\",\"log_index\":0,\"from_address\":\"0x1111111111111111111111111111111111111111\",\"to_address\":\"{{s04e_address}}\",\"asset_code\":\"USDC\",\"amount\":\"100000000\",\"block_number\":\"100\",\"confirmations\":3,\"occurred_at\":\"{{s04e_created_at}}\",\"event_at\":\"{{event_at}}\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('202', () => pm.response.to.have.status(202));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Order is DETECTED",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/pay-ins/{{s04e_id}}"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "setTimeout(() => {}, 1000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "(() => {",
+                  "const ready = (() => { try { return pm.response.json().payload.order.state === 'DETECTED'; } catch (e) { return false; } })();",
+                  "const tries = Number(pm.collectionVariables.get('poll_tries') || 0);",
+                  "if (!ready && tries < 20) { pm.collectionVariables.set('poll_tries', tries + 1); pm.execution.setNextRequest(pm.info.requestName); return; }",
+                  "pm.collectionVariables.set('poll_tries', 0);",
+                  "pm.test('state DETECTED', () => pm.expect(pm.response.json().payload.order.state).to.eql('DETECTED'));",
+                  "pm.test('reasons none', () => pm.expect(pm.response.json().payload.order.reasons).to.eql([]));",
+                  "})();"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "11 confirmations at one instant",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/custody/events",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"event_id\":\"{{run_id}}-s04e-eleven\",\"event_type\":\"CONFIRMATIONS_UPDATED\",\"network_code\":\"ETHEREUM\",\"tx_hash\":\"{{s04e_tx}}\",\"log_index\":0,\"from_address\":\"0x1111111111111111111111111111111111111111\",\"to_address\":\"{{s04e_address}}\",\"asset_code\":\"USDC\",\"amount\":\"100000000\",\"block_number\":\"100\",\"confirmations\":11,\"occurred_at\":\"{{s04e_created_at}}\",\"event_at\":\"{{event_at}}\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('202', () => pm.response.to.have.status(202));",
+                  "pm.collectionVariables.set('s04e_shared_event_at', JSON.parse(pm.request.body.raw).event_at);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "12 confirmations at the same instant are progress",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Raw-Replay",
+                "value": "true"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/custody/events",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"event_id\":\"{{run_id}}-s04e-twelve\",\"event_type\":\"CONFIRMATIONS_UPDATED\",\"network_code\":\"ETHEREUM\",\"tx_hash\":\"{{s04e_tx}}\",\"log_index\":0,\"from_address\":\"0x1111111111111111111111111111111111111111\",\"to_address\":\"{{s04e_address}}\",\"asset_code\":\"USDC\",\"amount\":\"100000000\",\"block_number\":\"100\",\"confirmations\":12,\"occurred_at\":\"{{s04e_created_at}}\",\"event_at\":\"{{s04e_shared_event_at}}\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('202', () => pm.response.to.have.status(202));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "10 confirmations at the same instant are stale",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Raw-Replay",
+                "value": "true"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/custody/events",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"event_id\":\"{{run_id}}-s04e-ten\",\"event_type\":\"CONFIRMATIONS_UPDATED\",\"network_code\":\"ETHEREUM\",\"tx_hash\":\"{{s04e_tx}}\",\"log_index\":0,\"from_address\":\"0x1111111111111111111111111111111111111111\",\"to_address\":\"{{s04e_address}}\",\"asset_code\":\"USDC\",\"amount\":\"100000000\",\"block_number\":\"100\",\"confirmations\":10,\"occurred_at\":\"{{s04e_created_at}}\",\"event_at\":\"{{s04e_shared_event_at}}\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('202', () => pm.response.to.have.status(202));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Order is SETTLED without quarantine",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/pay-ins/{{s04e_id}}"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "setTimeout(() => {}, 1000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "(() => {",
+                  "const ready = (() => { try { return pm.response.json().payload.order.state === 'SETTLED'; } catch (e) { return false; } })();",
+                  "const tries = Number(pm.collectionVariables.get('poll_tries') || 0);",
+                  "if (!ready && tries < 20) { pm.collectionVariables.set('poll_tries', tries + 1); pm.execution.setNextRequest(pm.info.requestName); return; }",
+                  "pm.collectionVariables.set('poll_tries', 0);",
+                  "pm.test('state SETTLED', () => pm.expect(pm.response.json().payload.order.state).to.eql('SETTLED'));",
+                  "pm.test('reasons none', () => pm.expect(pm.response.json().payload.order.reasons).to.eql([]));",
+                  "})();"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Transfer keeps the highest count sharing that instant",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/pay-ins/{{s04e_id}}/transfers"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const items = pm.response.json().payload.items;",
+                  "pm.test('one transfer', () => pm.expect(items.length).to.eql(1));",
+                  "pm.test('highest count 12 kept', () => pm.expect(items[0].confirmations).to.eql(12));",
+                  "pm.test('not reorganized', () => pm.expect(items[0].reorged).to.eql(false));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Balance credited once for the shared-instant order",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/merchants/{{merchant_id}}/balances/USDC"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "const expected = (BigInt(pm.collectionVariables.get('balance_start')) + 3n * 100000000n).toString();",
+                  "pm.test('three settlements in total', () => pm.expect(pm.response.json().payload.balance).to.eql(expected));",
+                  "pm.test('decimals 6', () => pm.expect(pm.response.json().payload.decimals).to.eql(6));"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -1436,7 +1710,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('200', () => pm.response.to.have.status(200));",
-                  "const expected = (BigInt(pm.collectionVariables.get('balance_start')) + 2n * 100000000n).toString();",
+                  "const expected = (BigInt(pm.collectionVariables.get('balance_start')) + 3n * 100000000n).toString();",
                   "pm.test('unchanged', () => pm.expect(pm.response.json().payload.balance).to.eql(expected));",
                   "pm.test('decimals 6', () => pm.expect(pm.response.json().payload.decimals).to.eql(6));"
                 ]
@@ -1568,7 +1842,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('200', () => pm.response.to.have.status(200));",
-                  "const expected = (BigInt(pm.collectionVariables.get('balance_start')) + 2n * 100000000n).toString();",
+                  "const expected = (BigInt(pm.collectionVariables.get('balance_start')) + 3n * 100000000n).toString();",
                   "pm.test('unchanged', () => pm.expect(pm.response.json().payload.balance).to.eql(expected));",
                   "pm.test('decimals 6', () => pm.expect(pm.response.json().payload.decimals).to.eql(6));"
                 ]
@@ -1783,7 +2057,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('200', () => pm.response.to.have.status(200));",
-                  "const expected = (BigInt(pm.collectionVariables.get('balance_start')) + 3n * 100000000n).toString();",
+                  "const expected = (BigInt(pm.collectionVariables.get('balance_start')) + 4n * 100000000n).toString();",
                   "pm.test('three settlements in total', () => pm.expect(pm.response.json().payload.balance).to.eql(expected));",
                   "pm.test('decimals 6', () => pm.expect(pm.response.json().payload.decimals).to.eql(6));"
                 ]
@@ -1915,7 +2189,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('200', () => pm.response.to.have.status(200));",
-                  "const expected = (BigInt(pm.collectionVariables.get('balance_start')) + 4n * 100000000n).toString();",
+                  "const expected = (BigInt(pm.collectionVariables.get('balance_start')) + 5n * 100000000n).toString();",
                   "pm.test('four settlements', () => pm.expect(pm.response.json().payload.balance).to.eql(expected));",
                   "pm.test('decimals 6', () => pm.expect(pm.response.json().payload.decimals).to.eql(6));"
                 ]
@@ -2021,7 +2295,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('200', () => pm.response.to.have.status(200));",
-                  "const expected = (BigInt(pm.collectionVariables.get('balance_start')) + 3n * 100000000n).toString();",
+                  "const expected = (BigInt(pm.collectionVariables.get('balance_start')) + 4n * 100000000n).toString();",
                   "pm.test('back to three', () => pm.expect(pm.response.json().payload.balance).to.eql(expected));",
                   "pm.test('decimals 6', () => pm.expect(pm.response.json().payload.decimals).to.eql(6));"
                 ]
@@ -2217,7 +2491,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('200', () => pm.response.to.have.status(200));",
-                  "const expected = (BigInt(pm.collectionVariables.get('balance_start')) + 3n * 100000000n).toString();",
+                  "const expected = (BigInt(pm.collectionVariables.get('balance_start')) + 4n * 100000000n).toString();",
                   "pm.test('unchanged', () => pm.expect(pm.response.json().payload.balance).to.eql(expected));",
                   "pm.test('decimals 6', () => pm.expect(pm.response.json().payload.decimals).to.eql(6));"
                 ]
@@ -2342,7 +2616,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('200', () => pm.response.to.have.status(200));",
-                  "const expected = (BigInt(pm.collectionVariables.get('balance_start')) + 3n * 100000000n).toString();",
+                  "const expected = (BigInt(pm.collectionVariables.get('balance_start')) + 4n * 100000000n).toString();",
                   "pm.test('unchanged', () => pm.expect(pm.response.json().payload.balance).to.eql(expected));",
                   "pm.test('decimals 6', () => pm.expect(pm.response.json().payload.decimals).to.eql(6));"
                 ]
@@ -2692,7 +2966,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('200', () => pm.response.to.have.status(200));",
-                  "const expected = (BigInt(pm.collectionVariables.get('balance_start')) + 3n * 100000000n).toString();",
+                  "const expected = (BigInt(pm.collectionVariables.get('balance_start')) + 4n * 100000000n).toString();",
                   "pm.test('unchanged', () => pm.expect(pm.response.json().payload.balance).to.eql(expected));",
                   "pm.test('decimals 6', () => pm.expect(pm.response.json().payload.decimals).to.eql(6));"
                 ]
