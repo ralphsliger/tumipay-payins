@@ -235,10 +235,14 @@ class LedgerConstraintIntegrationTest {
         .isEqualTo("42501");
     assertThatThrownBy(() -> database.execute("UPDATE ledger_posting SET amount = 1"))
         .isInstanceOf(SQLException.class)
+        .hasMessageContaining(
+            "Ledger records are append-only: ledger_posting rows cannot be updated or deleted")
         .extracting(error -> ((SQLException) error).getSQLState())
         .isEqualTo("55000");
     assertThatThrownBy(() -> database.execute("DELETE FROM journal_entry"))
         .isInstanceOf(SQLException.class)
+        .hasMessageContaining(
+            "Ledger records are append-only: journal_entry rows cannot be updated or deleted")
         .extracting(error -> ((SQLException) error).getSQLState())
         .isEqualTo("55000");
     assertThatThrownBy(

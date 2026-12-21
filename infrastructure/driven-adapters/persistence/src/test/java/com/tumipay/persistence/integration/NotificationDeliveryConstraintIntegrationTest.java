@@ -171,9 +171,15 @@ class NotificationDeliveryConstraintIntegrationTest {
                 """,
                 notification),
         "23514");
-    assertSqlState(
-        () -> database.execute("UPDATE notification_attempt SET http_status = 200"), "55000");
-    assertSqlState(() -> database.execute("DELETE FROM notification_attempt"), "55000");
+    assertImmutable(
+        () -> database.execute("UPDATE notification_attempt SET http_status = 200"),
+        "Notification outbox records are immutable: notification_attempt rows cannot be updated or deleted");
+    assertImmutable(
+        () -> database.execute("DELETE FROM notification_attempt"),
+        "Notification outbox records are immutable: notification_attempt rows cannot be updated or deleted");
+    assertImmutable(
+        () -> database.execute("UPDATE outbox_notification SET destination = destination"),
+        "Notification outbox records are immutable: outbox_notification rows cannot be updated or deleted");
   }
 
   @Test
@@ -198,7 +204,9 @@ class NotificationDeliveryConstraintIntegrationTest {
     assertSqlState(
         () -> database.execute("SELECT redrive_custody_event(?, 'incident-004')", receipt),
         "55000");
-    assertSqlState(() -> database.execute("DELETE FROM custody_event_redrive"), "55000");
+    assertImmutable(
+        () -> database.execute("DELETE FROM custody_event_redrive"),
+        "Custody inbox audit records are immutable: custody_event_redrive rows cannot be updated or deleted");
   }
 
   private static UUID exhaustedReceipt() throws SQLException {
@@ -240,6 +248,16 @@ class NotificationDeliveryConstraintIntegrationTest {
     return database.text(
         "SELECT status || ':' || attempts FROM notification_delivery WHERE notification_id = ?",
         notification);
+  }
+
+  private static void assertImmutable(ThrowingCallable call, String message) {
+    assertThatThrownBy(call)
+        .isInstanceOfSatisfying(
+            SQLException.class,
+            error -> {
+              assertThat(error.getSQLState()).isEqualTo("55000");
+              assertThat(error.getMessage()).contains(message);
+            });
   }
 
   private static void assertSqlState(ThrowingCallable call, String state) {

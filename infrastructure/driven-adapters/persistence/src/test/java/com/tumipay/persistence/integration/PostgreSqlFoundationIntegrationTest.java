@@ -98,9 +98,44 @@ class PostgreSqlFoundationIntegrationTest {
   void shouldApplyAndValidateFlywayMigrationsWithoutOrmSchemaGeneration() {
     flyway.validate();
 
-    assertThat(flyway.info().applied()).hasSize(6);
+    assertThat(flyway.info().applied()).hasSize(7);
     assertThat(flyway.info().pending()).isEmpty();
     assertThat(entityManagerFactory.isOpen()).isTrue();
+  }
+
+  @Test
+  void immutableRecordTriggersNameTheRecordTheyProtect() throws SQLException {
+    try (Connection connection = ownerDataSource.getConnection();
+        Statement statement = connection.createStatement();
+        ResultSet triggers =
+            statement.executeQuery(
+                """
+                SELECT string_agg(c.relname || ':' || p.proname, ',' ORDER BY c.relname)
+                FROM pg_trigger t
+                JOIN pg_class c ON c.oid = t.tgrelid
+                JOIN pg_proc p ON p.oid = t.tgfoid
+                WHERE NOT t.tgisinternal AND p.proname LIKE 'reject\\_%'
+                """)) {
+      triggers.next();
+
+      assertThat(triggers.getString(1))
+          .isEqualTo(
+              String.join(
+                  ",",
+                  "address_request_redrive:reject_immutable_creation_change",
+                  "custody_event_conflict:reject_custody_inbox_record_change",
+                  "custody_event_redrive:reject_custody_inbox_record_change",
+                  "deposit_address:reject_immutable_creation_change",
+                  "journal_entry:reject_ledger_record_change",
+                  "ledger_account:reject_ledger_record_change",
+                  "ledger_posting:reject_ledger_record_change",
+                  "notification_attempt:reject_outbox_record_change",
+                  "notification_redrive:reject_outbox_record_change",
+                  "outbox_notification:reject_outbox_record_change",
+                  "pay_in_metadata:reject_immutable_creation_change",
+                  "payer:reject_immutable_creation_change",
+                  "state_history:reject_immutable_creation_change"));
+    }
   }
 
   @Test
