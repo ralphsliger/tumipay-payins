@@ -31,6 +31,9 @@ subprojects {
     ext['jackson-bom.version'] = '2.21.7'
     ext['postgresql.version'] = '42.7.12'
     ext['tomcat.version'] = '10.1.59'
+    ext['httpclient5.version'] = '5.6.6'
+    ext['httpcore5.version'] = '5.4.4'
+    ext['log4j2.version'] = '2.25.6'
 
     compileJava.dependsOn validateStructure
 
