@@ -55,12 +55,13 @@ public final class OnChainTransfer {
     if (reorganized || eventAt.isBefore(lastEventAt)) {
       return this;
     }
-    if (observedConfirmations < confirmations
-        || (eventAt.equals(lastEventAt) && observedConfirmations != confirmations)) {
-      return withConflict();
+    if (eventAt.equals(lastEventAt)) {
+      return observedConfirmations > confirmations
+          ? new OnChainTransfer(facts, observedConfirmations, eventAt, false, conflicting)
+          : this;
     }
-    if (eventAt.equals(lastEventAt) && observedConfirmations == confirmations) {
-      return this;
+    if (observedConfirmations < confirmations) {
+      return withConflict();
     }
     return new OnChainTransfer(facts, observedConfirmations, eventAt, false, conflicting);
   }

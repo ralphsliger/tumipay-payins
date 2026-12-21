@@ -109,14 +109,41 @@ class OnChainTransferTest {
   }
 
   @Test
-  void shouldQuarantineEqualTimeIncompatibleCounts() {
+  void shouldTreatAHigherCountSharingTheLastEventAtAsProgress() {
     OnChainTransfer transfer = OnChainTransferFixture.transfer(2);
 
-    assertThat(
-            transfer
-                .updateConfirmations(transfer.facts(), 12, OnChainTransferFixture.EVENT_AT)
-                .hasConflictingFacts())
-        .isTrue();
+    OnChainTransfer result =
+        transfer.updateConfirmations(transfer.facts(), 12, OnChainTransferFixture.EVENT_AT);
+
+    assertThat(result.confirmations()).isEqualTo(12);
+    assertThat(result.lastEventAt()).isEqualTo(OnChainTransferFixture.EVENT_AT);
+    assertThat(result.hasConflictingFacts()).isFalse();
+    assertThat(result.isConfirmedBy(new ConfirmationPolicy("ETHEREUM", 12))).isTrue();
+  }
+
+  @Test
+  void shouldIgnoreALowerCountSharingTheLastEventAtAsStale() {
+    OnChainTransfer transfer = OnChainTransferFixture.transfer(13);
+
+    OnChainTransfer result =
+        transfer.updateConfirmations(transfer.facts(), 12, OnChainTransferFixture.EVENT_AT);
+
+    assertThat(result).isSameAs(transfer);
+    assertThat(result.hasConflictingFacts()).isFalse();
+  }
+
+  @Test
+  void shouldQuarantineConflictingFactsSharingTheLastEventAt() {
+    OnChainTransfer transfer = OnChainTransferFixture.transfer(2);
+
+    OnChainTransfer result =
+        transfer.updateConfirmations(
+            OnChainTransferFixture.withAmount(transfer.facts(), "99000000"),
+            12,
+            OnChainTransferFixture.EVENT_AT);
+
+    assertThat(result.hasConflictingFacts()).isTrue();
+    assertThat(result.confirmations()).isEqualTo(2);
   }
 
   @Test

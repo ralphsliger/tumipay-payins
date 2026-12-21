@@ -125,6 +125,23 @@ class SettlementIntegrationTest {
   }
 
   @Test
+  void confirmationsSharingOneEventAtKeepTheHighestCountAndSettleOnce() throws SQLException {
+    database.createAllocatedOrder(ORDER);
+    ingest(event(ORDER, "detected", CustodyEventType.TRANSFER_DETECTED, 3, FIRST_SEEN));
+    processDue(worker(20));
+
+    ingest(event(ORDER, "thirteen", CustodyEventType.CONFIRMATIONS_UPDATED, 13, LATER));
+    ingest(event(ORDER, "twelve", CustodyEventType.CONFIRMATIONS_UPDATED, 12, LATER));
+    ingest(event(ORDER, "eleven", CustodyEventType.CONFIRMATIONS_UPDATED, 11, LATER));
+    processDue(worker(20));
+
+    assertThat(database.queries.detail(ORDER).order().state()).isEqualTo(PayInState.SETTLED);
+    assertThat(transferProgress(ORDER)).isEqualTo("13:false");
+    assertThat(journalCount()).isEqualTo(1);
+    assertThat(liabilityNet()).isEqualTo(AMOUNT);
+  }
+
+  @Test
   void pendingReceiptForTheAddressDefersSettlementUntilItIsFolded() throws SQLException {
     database.createAllocatedOrder(ORDER);
     ingest(event(ORDER, "detected", CustodyEventType.TRANSFER_DETECTED, 3, FIRST_SEEN));
@@ -318,6 +335,26 @@ class SettlementIntegrationTest {
   }
 
   @Test
+  void concurrentWorkersFoldingConfirmationsSharingOneEventAtSettleOnce() throws Exception {
+    for (int round = 0; round < RACE_ROUNDS; round++) {
+      UUID order = new UUID(6, round);
+      database.clock.set(PostgreSqlCreationFixture.START);
+      database.createAllocatedOrder(order);
+      ingest(event(order, "detected", CustodyEventType.TRANSFER_DETECTED, 3, FIRST_SEEN));
+      processDue(worker(20));
+      ingest(event(order, "twelve", CustodyEventType.CONFIRMATIONS_UPDATED, 12, LATER));
+      ingest(event(order, "thirteen", CustodyEventType.CONFIRMATIONS_UPDATED, 13, LATER));
+      database.clock.advance(Duration.ofMillis(1));
+
+      race(() -> worker(1).processDue(), () -> worker(1).processDue());
+
+      assertThat(database.queries.detail(order).order().state()).isEqualTo(PayInState.SETTLED);
+      assertThat(transferProgress(order)).isEqualTo("13:false");
+      assertThat(journalCount(order)).isEqualTo(1);
+    }
+  }
+
+  @Test
   void concurrentReorganizationsReverseOnce() throws Exception {
     for (int round = 0; round < RACE_ROUNDS; round++) {
       UUID order = new UUID(2, round);
@@ -500,6 +537,11 @@ class SettlementIntegrationTest {
         confirmations,
         OCCURRED_AT,
         eventAt);
+  }
+
+  private static String transferProgress(UUID order) throws SQLException {
+    return database.text(
+        "SELECT confirmations || ':' || conflicting FROM transfer WHERE pay_in_id = ?", order);
   }
 
   private static long journalCount() throws SQLException {

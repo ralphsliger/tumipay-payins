@@ -196,6 +196,27 @@ class ProcessCustodyEventsUseCaseTest {
   }
 
   @Test
+  void confirmationSharingTheDetectionEventAtSettlesWithoutQuarantine() {
+    CustodyEvent detection = detected(3, FIRST_SEEN);
+
+    FoldOutcome outcome =
+        useCase.decide(
+            CustodyEventFixture.fold(
+                updated(12, FIRST_SEEN),
+                CustodyEventFixture.guard(detection, false, false),
+                Optional.of(detectedOwner(detection)),
+                Optional.of(projectionOf(detection)),
+                Optional.empty(),
+                false));
+
+    assertThat(outcome.projection().orElseThrow().confirmations()).isEqualTo(12);
+    assertThat(outcome.projection().orElseThrow().hasConflictingFacts()).isFalse();
+    assertThat(stateOf(outcome)).isEqualTo(PayInState.SETTLED);
+    assertThat(outcome.change().orElseThrow().journal().orElseThrow().kind())
+        .isEqualTo(EntryKind.SETTLEMENT);
+  }
+
+  @Test
   void unresolvedObservationsConfirmWithoutSettling() {
     FoldOutcome outcome = confirm(detected(3, FIRST_SEEN), true);
 
