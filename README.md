@@ -192,7 +192,7 @@ infrastructure/entry-points/api-rest/                 com.tumipay.api
 infrastructure/driven-adapters/persistence/           com.tumipay.persistence
   adapter/  repository/  entity/  mapper/             port implementations, SQL and locking, JPA entities
   projection/  payload/  exception/                   read models, payload contracts, lease exceptions
-  src/main/resources/db/migration/                    Flyway migrations V1-V6
+  src/main/resources/db/migration/                    Flyway migrations V1-V7
 infrastructure/driven-adapters/custody-simulator/     adapter/: deterministic CustodyProvider
 infrastructure/driven-adapters/merchant-notification/ adapter/ security/ exception/ config/: signed webhooks, SSRF-safe egress
 deployment/                        Dockerfiles, PostgreSQL role bootstrap, local merchant receiver
@@ -390,7 +390,7 @@ sequenceDiagram
   end
   C->>C: structured log with correlation_id, receipt_id, tx_hash, outcome
 ```
-The response is fast because it only stores the receipt; a worker does the processing asynchronously. That way out-of-order delivery is not a problem: `CONFIRMATIONS_UPDATED` before `TRANSFER_DETECTED` simply creates the transfer projection, and an older observation never lowers the confirmation count.
+The response is fast because it only stores the receipt; a worker does the processing asynchronously. That way out-of-order delivery is not a problem: `CONFIRMATIONS_UPDATED` before `TRANSFER_DETECTED` simply creates the transfer projection, and an older observation never lowers the confirmation count. Observations that share one `event_at` keep the highest count: a lower one is stale and ignored, not a conflict. Only different transfer facts, or a newer observation with fewer confirmations, put the order on hold.
 
 ### Confirmation and settlement
 ```mermaid
@@ -479,10 +479,12 @@ sequenceDiagram
 ```
 Delivery is at least once: merchants deduplicate by `X-Notification-Id` and ignore stale per-order `sequence`. A stale worker whose lease was taken over writes nothing. Delivery never changes orders, settlements or balances.
 
+A worker cycle that fails rolls back completely: unclaimed work stays pending, claimed work returns when its lease expires, and the schedule keeps running. Transient database failures (a transaction or query timeout, a lock timeout, no available connection) are logged once at `WARN` without a stack trace; any other failure is logged at `ERROR` with its stack trace.
+
 ---
 
 ## 7. Database architecture
-Flyway migrations `V1` to `V6` define 25 tables. They live in `infrastructure/driven-adapters/persistence/src/main/resources/db/migration`.
+Flyway migrations `V1` to `V6` define 25 tables; `V7` gives the ledger, custody inbox and outbox immutability triggers error messages that name the record they protect. They live in `infrastructure/driven-adapters/persistence/src/main/resources/db/migration`.
 
 ```mermaid
 erDiagram
@@ -892,7 +894,7 @@ The duplicate `TRANSFER_DETECTED` delivery produced no second receipt, transfer,
   - request binding (`@RequestBody`, Jakarta Bean Validation with `@Valid`);
   - body interception (`RequestBodyAdvice`), filters (`OncePerRequestFilter`) and error mapping (`@RestControllerAdvice`);
   - JSON (Jackson, with `snake_case` configured once in `StrictJsonConfiguration`);
-  - outbound HTTP (`RestClient`), transactions (`TransactionTemplate`), scheduling (`@Scheduled`) and HMAC (`javax.crypto.Mac`).
+  - outbound HTTP (`RestClient`), transactions (`TransactionTemplate`), scheduling (`@Scheduled`, with worker failure logging installed through `ThreadPoolTaskSchedulerCustomizer`) and HMAC (`javax.crypto.Mac`).
 - **Kept custom, deliberately.** `PublicAddressResolver` (HttpClient has no SSRF policy) and the strict JSON text module (rejects NUL and unpaired surrogates before PostgreSQL would).
 - **Verified.** Golden tests prove that stored creation replies and notification bodies kept their exact bytes when naming was centralized.
 
@@ -1021,7 +1023,7 @@ Role passwords apply only when a volume is first created. To change them, rotate
 
 ## 13. Postman and Newman
 `postman/` contains the executable deliverables:
-- `tumipay-payins.postman_collection.json`: 14 folders and 89 requests with assertions.
+- `tumipay-payins.postman_collection.json`: 14 folders and 98 requests with assertions.
 - `local-synthetic.postman_environment.json`: synthetic values only; the secret is empty.
 - `run-newman.sh`.
 
@@ -1031,7 +1033,7 @@ Role passwords apply only when a volume is first created. To change them, rotate
 | 01 | Successful lifecycle and settlement, notifications and balance |
 | 02 | Idempotent creation replay and duplicate events |
 | 03 | Validation errors; custody events with an invalid signature, a compressed, oversized or empty body, or an invalid field |
-| 04 | Out-of-order events |
+| 04 | Out-of-order events; confirmations sharing one `event_at` |
 | 05 / 06 | Underpayment / overpayment |
 | 07 | Multiple transfers to one address |
 | 08 | Reorganization and accounting reversal |
@@ -1068,7 +1070,7 @@ It exits non-zero on any failed assertion.
 ---
 
 ## 14. Testing strategy
-699 tests run: 596 unit, HTTP and architecture tests, and 103 integration tests against real PostgreSQL 17 through Testcontainers.
+716 tests run: 608 unit, HTTP and architecture tests, and 108 integration tests against real PostgreSQL 17 through Testcontainers.
 
 Every test lives under its module's `src/test`. The real-database classes carry `@PostgreSqlIntegrationTest`, a JUnit tag:
 - `./gradlew test` runs everything except them, without Docker;
@@ -1076,20 +1078,20 @@ Every test lives under its module's `src/test`. The real-database classes carry 
 - the full gate runs both, each test exactly once, and merges their coverage.
 | Module | Tests | Focus |
 |---|---:|---|
-| `model` | 281 | Every allowed and rejected transition, eligibility, reorg compensation, journal conservation, exact rescaling, timestamp precision |
-| `usecase` | 53 | Orchestration with real domain fixtures and exact-argument mocks, recovery and backoff |
+| `model` | 283 | Every allowed and rejected transition, eligibility, reorg compensation, journal conservation, exact rescaling, timestamp precision |
+| `usecase` | 54 | Orchestration with real domain fixtures and exact-argument mocks, recovery and backoff |
 | `api-rest` | 161 | Standalone MockMvc: contract shapes, validation, HMAC over raw bytes, size limits, error mapping, correlation, structured logs without personal data |
 | `merchant-notification` | 67 | Signing, retry classification, SSRF resolver (private, mapped and reserved ranges), redirects, timeouts against a local HTTP server |
 | `custody-simulator` | 16 | Deterministic allocation and failure modes |
-| `app-service` | 18 | ArchUnit boundaries (no Spring or JPA in domain, no field injection, responsibility packages), wiring |
-| `persistence` (integration) | 103 | Migrations, triggers and grants, runtime-role denials, inbox and outbox claims, fencing, settlement and reversal, concurrency races |
+| `app-service` | 27 | ArchUnit boundaries (no Spring or JPA in domain, no field injection, responsibility packages), wiring, worker failure classification and scheduling |
+| `persistence` (integration) | 108 | Migrations, triggers and grants, runtime-role denials, inbox and outbox claims, fencing, transaction-deadline rollback and lease recovery, settlement and reversal, concurrency races |
 
 The assessment's minimum scenarios, as integration tests:
 
 | Scenario | Tests |
 |---|---|
 | Duplicate event | `identicalRedeliveryReusesTheOriginalReceipt`, `concurrentIdenticalDeliveriesStoreOneReceipt` |
-| Out-of-order events | `confirmationsBeforeOlderDetectionDoNotRegress` |
+| Out-of-order events | `confirmationsBeforeOlderDetectionDoNotRegress`, `confirmationsSharingOneEventAtKeepTheHighestCountAndSettleOnce`, `concurrentWorkersFoldingConfirmationsSharingOneEventAtSettleOnce` |
 | Reorganization | `uncreditedReorganizationReturnsOrderToAwaitingPayment`, `reorganizationAfterSettlementAppendsOneExactReversal`, `concurrentReorganizationsReverseOnce` |
 | Underpayment / overpayment | `underpaymentOverpaymentAndLateArrivalAreHeld`, `secondTransferToTheSameAddressHoldsWithoutAggregation` |
 | Expiration | `reorganizedUnsettledOrderExpiresWhenDue`, `onTimeDetectedPaymentIsNotExpiredAtTheDeadline`, `expirationRacingAnOnTimeThresholdObservationSettlesExactlyOnce` |

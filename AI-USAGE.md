@@ -23,6 +23,7 @@ The summary below covers what the agent generated, what was corrected and how ea
 | 8 Quality | Independent code review fixes, least-privilege migration role, correlation, index tuning, load test | 678 tests; `EXPLAIN ANALYZE`; two consecutive Newman passes |
 | 9 Delivery | Onboarding README, Postman and Newman runner, dependency patch releases, structured log fields | Clean-checkout verification (see README) |
 | 10 Structure | Responsibility packages in every module, `persistence` module rename, custody HMAC moved into a scoped `RequestBodyAdvice`, centralized JSON naming, Lombok constructors, per-operation use cases, integration tests under `src/test` by tag, egress decompression disabled | 699 tests; golden payload bytes; ArchUnit package rules; clean checkout; Newman |
+| Acceptance remediation | Independent end-to-end acceptance run over HTTP and SQL; fixes for its three findings: equal-time confirmations, worker failure logging, immutability messages (migration `V7`) | 716 tests; findings reproduced on the previous version and resolved after upgrading the same database; Newman |
 
 ## What was corrected
 These are mistakes made by the agent or found in its output, all corrected forward without rewriting history:
@@ -42,6 +43,12 @@ These are mistakes made by the agent or found in its output, all corrected forwa
   - The two `usecase` and `custody-simulator` lockfiles had never locked their classpaths. This was found while adding Lombok and fixed in its own commit.
   - A JSON error handler that the new binding made unreachable was found through coverage and removed.
   - The regression test for the HttpClient advisory could not reproduce the leak through the sender. The design records that the change is defense in depth, not a reproduced bug.
+- **Acceptance findings.** The final end-to-end run, by the agent, found three issues that earlier tests had not:
+  - confirmation updates sharing one `event_at` with different counts held valid payments as conflicting (the earlier specified rule, now replaced);
+  - transient worker failures were logged as unexpected errors;
+  - ledger, inbox and outbox immutability errors named "creation evidence".
+
+  Each was specified first, fixed with regression tests, and checked by reproducing it on the previous version. The agent's own acceptance harness also had defects (wrong response fields, a grouping error in SQL); they were fixed and the scenarios rerun.
 - **Incorrect claims.** The agent wrongly attributed notification drain throughput to the scheduler pool size. It also cited a query timing that was absent from the saved evidence. Both claims were withdrawn.
 
 ## Human decisions
@@ -53,6 +60,7 @@ The owner decided the following:
 - Least-privilege deployment.
 - Patch-level dependency updates, with no minor or major upgrade without separate evaluation.
 - The Phase 10 structural refactoring, including adopting Lombok for constructor generation.
+- Resolving the acceptance findings, including replacing the equal-time quarantine rule.
 - Publishing this log, the sanitized instructions and the Postman deliverables.
 
 ## Limits of this disclosure

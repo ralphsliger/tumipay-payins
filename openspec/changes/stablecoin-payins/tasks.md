@@ -55,7 +55,7 @@
 - [x] 10.6 Organize the REST entry point, use cases, application and remaining adapters by responsibility with intention-revealing names.
 - [x] 10.7 Synchronize README, agent instructions and AI usage log; verify from a clean checkout with two fresh Newman runs.
 ## 11. Acceptance remediation — dependent on 10
-- [ ] 11.1 Keep the highest confirmation count for matching observations that share one event_at, with unit, PostgreSQL and Newman regression tests.
-- [ ] 11.2 Log transient worker failures at WARN through the scheduler error handler and prove rollback, continued scheduling and lease recovery deterministically.
-- [ ] 11.3 Name the protected ledger, custody inbox and outbox records in immutability errors through migration V7.
+- [x] 11.1 Keep the highest confirmation count for matching observations that share one event_at, with unit, PostgreSQL and Newman regression tests.
+- [x] 11.2 Log transient worker failures at WARN through the scheduler error handler and prove rollback, continued scheduling and lease recovery deterministically.
+- [x] 11.3 Name the protected ledger, custody inbox and outbox records in immutability errors through migration V7.
 - [ ] 11.4 Run the full regression from a clean checkout, reproduce the acceptance findings and synchronize README and AI usage log.
