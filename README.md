@@ -263,6 +263,13 @@ sequenceDiagram
    - custodia no disponible temporalmente: `503` código `109` con `Retry-After`, y un worker reintenta cada 5 s con backoff, hasta 8 intentos;
    - rechazo definitivo: la orden pasa a `FAILED` y se responde `502` código `110`.
 
+Ejemplo con el comercio de demo; la respuesta trae `pay_in_id` y `deposit_address`:
+```bash
+curl -s -X POST http://localhost:8080/api/v1/pay-ins \
+  -H 'Content-Type: application/json' -H 'Idempotency-Key: readme-001' \
+  -d '{"merchant_id":"11111111-1111-4111-8111-111111111111","client_order_id":"readme-001","expected_amount":"100000000","asset_code":"USDC","network_code":"ETHEREUM","country_code":"CO","webhook_url":"https://merchant.example.com/tumipay/events","payer":{"document_type":"SYNTHETIC","document_number":"TEST-0001","full_name":"Synthetic Payer","email":"payer@example.com"}}'
+```
+
 **Expiración.** Un worker revisa cada 5 s las órdenes que pasaron `expires_at` sin un pago elegible y las marca `EXPIRED`. Por defecto vencen a los 30 minutos; se admite de 1 a 1440.
 
 ### 4.2 Recepción de eventos de custodia

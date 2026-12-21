@@ -62,4 +62,4 @@
 ## 12. Pre-submission review — dependent on 11
 - [x] 12.1 Upgrade HttpClient, HttpCore and Log4j API to compatible patched releases, guard the remaining Spring Framework advisory preconditions with an architecture rule and rescan.
 - [x] 12.2 Correct the README against the implementation (synchronous address allocation, ON_HOLD semantics, held-order resolution, delivery guarantees, signature scope) and publish it in Spanish.
-- [ ] 12.3 Run the full gate, Newman and a clean-checkout verification.
+- [x] 12.3 Run the full gate, Newman and a clean-checkout verification.
