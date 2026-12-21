@@ -7,6 +7,9 @@ Settlement SHALL append exactly two equal positive same-deployment postings: deb
 #### Scenario: Database invariant violation
 - **WHEN** application or direct SQL attempts an unbalanced, header-only, wrong-account/asset/merchant, extra-legged or mutable journal
 - **THEN** PostgreSQL rejects the write/commit and preserves prior financial facts.
+#### Scenario: Direct mutation of ledger records
+- **WHEN** any role updates or deletes a ledger account, journal entry or posting
+- **THEN** PostgreSQL rejects it with SQLSTATE 55000 and a message naming the protected ledger record, and the original entry stays unchanged.
 ### Requirement: Unique settlement and inverse reversal
 The database SHALL enforce at most one settlement per order and per transfer and one reversal per original settlement. Reversal SHALL append exact inverse original accounts/sides/amount/deployment and reference the original immutable entry, never update/delete it.
 #### Scenario: Duplicate reorg

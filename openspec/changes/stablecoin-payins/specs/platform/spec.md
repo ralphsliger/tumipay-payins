@@ -63,3 +63,8 @@ Every HTTP response SHALL carry the resolved X-Correlation-Id header, the same i
 #### Scenario: Unexpected server failure
 - **WHEN** a request fails because of a server defect
 - **THEN** the client receives 500 code114 with the correlation id in the body and response header, and the same id and failure are logged.
+### Requirement: Recoverable background worker failures
+A background worker cycle that fails SHALL roll back completely, leave its work recoverable and keep its schedule running. Transient infrastructure failures SHALL be logged at WARN without a stack trace; any other worker failure SHALL be logged at ERROR with its stack trace.
+#### Scenario: Transient failure in a background worker
+- **WHEN** a worker cycle fails because its transaction times out, a lock or query times out, or no database connection is available
+- **THEN** its transaction rolls back completely, pending work stays claimable and leased work is recovered after its lease expires, the schedule keeps running, no notification or financial effect is lost, and the failure is logged once at WARN without a stack trace.

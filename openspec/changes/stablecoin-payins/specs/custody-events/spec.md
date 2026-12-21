@@ -26,6 +26,16 @@ All event types SHALL carry complete immutable transfer facts. Confirmations-bef
 #### Scenario: Conflicting transfer facts
 - **WHEN** the same identity claims another amount/token/destination/sender/occurred_at or a newer observation decreases confirmations without reorg
 - **THEN** preserve original facts, record conflict and quarantine the associated order/observation without creating extra credit.
+### Requirement: Equal-time confirmations keep the highest count
+Matching observations of one transfer that share one event_at SHALL keep the highest confirmation count: a higher count is progress, a lower count is stale and ignored, and neither SHALL quarantine. Differing immutable facts, newer decreases and reorganization SHALL keep their existing semantics.
+#### Scenario: Confirmation updates sharing one event_at
+- **WHEN** matching confirmation observations of one transfer carry the same event_at with different counts, in any arrival order or concurrently
+- **THEN** the transfer keeps the highest count, lower counts are ignored as stale, the order is not quarantined, settlement happens at most once when the threshold is reached, and a reorganized transfer stays terminal.
+### Requirement: Immutable inbox audit records name what they protect
+Recorded custody event conflicts and redrive audits SHALL be immutable in PostgreSQL, and a rejected mutation SHALL name the protected custody inbox record.
+#### Scenario: Direct mutation of inbox audit records
+- **WHEN** any role updates or deletes a recorded custody event conflict or custody event redrive audit row
+- **THEN** PostgreSQL rejects it with SQLSTATE 55000 and a message naming the protected custody inbox record.
 ### Requirement: Reliable bounded inbox processing
 Workers SHALL claim bounded batches using database leases/tokens, apply business effects and event completion atomically, fence stale claims, retry transient failures boundedly and retain quarantined/retry-exhausted work. No in-memory deduplication SHALL be the final defense.
 #### Scenario: Unknown address and delayed allocation

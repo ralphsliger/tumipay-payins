@@ -4,6 +4,9 @@ Every genuine lifecycle transition and financial compensation reason update SHAL
 #### Scenario: Business transaction rollback
 - **WHEN** settlement or state change fails before commit
 - **THEN** neither its history/financial effects nor its notification remain committed.
+#### Scenario: Direct mutation of outbox records
+- **WHEN** any role updates or deletes an outbox notification, delivery attempt or notification redrive audit row
+- **THEN** PostgreSQL rejects it with SQLSTATE 55000 and a message naming the protected outbox record.
 ### Requirement: Bounded signed at-least-once delivery
 Notifier SHALL sign the stored bytes using external per-merchant HMAC-SHA256, retain notification ID/bytes across retries, use finite connect and read timeouts, send sequentially per instance in bounded batches, use configurable capped full-jitter backoff/attempts, and persist an immutable audit of every finished attempt with its outcome and failure category. The contract SHALL explicitly be at least once, not HTTP exactly once.
 #### Scenario: Lost successful response
