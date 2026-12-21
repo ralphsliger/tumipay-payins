@@ -59,3 +59,7 @@
 - [x] 11.2 Log transient worker failures at WARN through the scheduler error handler and prove rollback, continued scheduling and lease recovery deterministically.
 - [x] 11.3 Name the protected ledger, custody inbox and outbox records in immutability errors through migration V7.
 - [x] 11.4 Run the full regression from a clean checkout, reproduce the acceptance findings and synchronize README and AI usage log.
+## 12. Pre-submission review — dependent on 11
+- [ ] 12.1 Upgrade HttpClient, HttpCore and Log4j API to compatible patched releases, guard the remaining Spring Framework advisory preconditions with an architecture rule and rescan.
+- [ ] 12.2 Correct the README against the implementation (synchronous address allocation, ON_HOLD semantics, held-order resolution, delivery guarantees, signature scope) and publish it in Spanish.
+- [ ] 12.3 Run the full gate, Newman and a clean-checkout verification.
