@@ -1,392 +1,450 @@
-# TumiPay stablecoin pay-ins
+# TumiPay: pay-ins en stablecoins
 
-A microservice that lets merchants accept stablecoin payments (USDC and USDT on Ethereum and Polygon) and credits them exactly once in a double-entry ledger.
+Microservicio que permite a los comercios cobrar en stablecoins (USDC y USDT sobre Ethereum y Polygon) y les acredita cada pago una sola vez en un ledger de partida doble.
 
-Built for technical assessment IT-TEST-004. Custody is simulated, all data is synthetic and no real funds are involved. This is not a production payment service; see [Limitations](#limitations).
+Es la solución a la prueba técnica IT-TEST-004. La custodia está simulada, todos los datos son sintéticos y no se mueven fondos reales; no es un servicio de pagos listo para producción (ver [Consideraciones para producción](#consideraciones-para-producción)).
 
-**Contents:** [Overview](#1-overview) · [Architecture](#2-architecture) · [Getting started](#3-getting-started) · [Business flows](#4-business-flows) · [Database](#5-database) · [API](#6-api-overview) · [Testing](#7-testing) · [Decisions and limitations](#8-design-decisions-assumptions-and-limitations)
+**Contenido:** [Visión general](#1-visión-general) · [Arquitectura](#2-arquitectura) · [Puesta en marcha](#3-puesta-en-marcha) · [Flujos de negocio](#4-flujos-de-negocio) · [Base de datos](#5-base-de-datos) · [API](#6-api) · [Pruebas y calidad](#7-pruebas-y-calidad) · [Decisiones y alcance](#8-decisiones-alcance-y-consideraciones)
 
 ---
 
-## 1. Overview
+## 1. Visión general
 
-**The problem.** A merchant wants to be paid 100 USDC on Ethereum. The payer sends the tokens to a deposit address, and the blockchain reports the transfer through a custody provider: possibly several times, out of order, with growing confirmations, and occasionally undone later by a chain reorganization. The merchant must be credited exactly once, never for a wrong, late or reversed payment, and every balance must be explainable.
+**Qué es un pay-in en stablecoins.** Una stablecoin es un token cuyo valor sigue al de una moneda fiduciaria: 1 USDC equivale a 1 dólar. Un pay-in es una orden de cobro: el comercio espera recibir, por ejemplo, 100 USDC en Ethereum. El servicio le asigna al pagador una dirección de depósito y espera a que la transferencia aparezca en la blockchain. Cada bloque nuevo suma una *confirmación*. Cuando hay suficientes (12 en Ethereum), el pago se considera firme y se acredita al comercio. Aun así, la red puede *reorganizarse* y anular una transferencia que ya parecía confirmada.
 
-**What the service does.** For that 100 USDC order it:
-1. Stores the order and obtains a deposit address from the custody provider.
-2. Accepts signed custody events and tracks the transfer until it reaches 12 confirmations.
-3. Settles the payment in a double-entry ledger, so the merchant's balance grows by 100 USDC.
-4. Posts an exact reversal if the transfer is later reorganized.
-5. Notifies the merchant of every state change through signed webhooks.
+**El problema.** El proveedor de custodia informa de la transferencia varias veces, a veces desordenada y con confirmaciones crecientes. El comercio debe recibir el abono exactamente una vez, nunca por un pago incorrecto, tardío o revertido, y todo saldo debe poder explicarse.
 
-**Who interacts with it.**
+**Qué hace el servicio** con esa orden de 100 USDC:
+1. Guarda la orden y pide una dirección de depósito al proveedor de custodia.
+2. Recibe los eventos firmados del proveedor y sigue la transferencia hasta las 12 confirmaciones.
+3. Liquida el pago en el ledger: el saldo del comercio sube 100 USDC.
+4. Si la transferencia se revierte por una reorganización, registra un asiento de reverso exacto.
+5. Notifica al comercio cada cambio de estado mediante webhooks firmados.
 
-| Actor | Interaction |
+| Actor | Cómo interactúa |
 |---|---|
-| Merchant | Creates and queries pay-ins and balances through the REST API; receives signed webhooks |
-| Payer | Sends tokens to the deposit address; never calls the service |
-| Custody provider (simulated) | Allocates deposit addresses; sends signed transfer events |
-| Operator | Investigates held orders and redrives exhausted work through audited database functions |
+| Comercio | Crea y consulta pay-ins y saldos por la API REST; recibe webhooks firmados |
+| Pagador | Envía los tokens a la dirección de depósito; nunca llama al servicio |
+| Proveedor de custodia (simulado) | Asigna direcciones de depósito y envía eventos de transferencia firmados |
+| Operador | Revisa órdenes retenidas y reactiva trabajo agotado con funciones de base de datos auditadas |
 
-**What it does not do:** authenticate merchants or end users, hold private keys, sign or broadcast transactions, integrate a real custody provider, convert to fiat, pay out, or provide a user interface.
+**Garantías.** Hay que distinguir el efecto financiero de la entrega de mensajes:
+
+| Efecto | Garantía |
+|---|---|
+| Liquidación y reverso en el ledger | Exactamente una vez por orden y por transferencia, protegido por la aplicación y por restricciones únicas de PostgreSQL |
+| Eventos del proveedor | Pueden llegar repetidos o desordenados; cada uno se procesa con efecto único |
+| Creación por HTTP | Reintentar con el mismo `Idempotency-Key` devuelve la misma respuesta; no crea otra orden |
+| Webhooks al comercio | Al menos una vez y en orden por pedido; el comercio debe deduplicar |
 
 ---
 
-## 2. Architecture
+## 2. Arquitectura
 
-### System context
+### Contexto
 ```mermaid
 flowchart LR
-  merchant["Merchant system"]
-  payer["Payer wallet"]
+  merchant["Sistema del comercio"]
+  payer["Wallet del pagador"]
   chain[("Blockchain")]
-  custody["Custody provider<br/>(simulated)"]
-  operator["Operator"]
-  subgraph service["Pay-in service"]
-    api["REST API"]
-    workers["Background workers"]
+  custody["Proveedor de custodia<br/>(simulado)"]
+  operator["Operador"]
+  subgraph service["Servicio de pay-ins"]
+    api["API REST"]
+    workers["Workers en segundo plano"]
     db[("PostgreSQL")]
   end
-  merchant -- "create and query pay-ins, balances" --> api
-  api -- "allocate deposit address" --> custody
-  payer -- "token transfer" --> chain
-  chain -. "observed by" .-> custody
-  custody -- "signed transfer events" --> api
-  workers -- "signed state webhooks" --> merchant
+  merchant -- "crea y consulta pay-ins y saldos" --> api
+  api -- "pide dirección de depósito" --> custody
+  payer -- "transferencia de tokens" --> chain
+  chain -. "observada por" .-> custody
+  custody -- "eventos firmados" --> api
+  workers -- "webhooks firmados" --> merchant
   api --> db
   workers --> db
-  operator -- "redrive functions, metrics" --> db
+  operator -- "redrive y métricas" --> db
 ```
 
-### Components
-The code follows the hexagonal layout generated by the Bancolombia scaffold. The domain defines ports, adapters implement them, and dependencies point inwards only; `validateStructure` and ArchUnit tests enforce it.
+### Componentes
+El código sigue la arquitectura hexagonal generada con el scaffold de Bancolombia: el dominio define puertos, los adaptadores los implementan y las dependencias apuntan siempre hacia el dominio. `validateStructure` y pruebas ArchUnit lo hacen cumplir.
 
 ```mermaid
 flowchart TB
-  subgraph sync["Synchronous: HTTP request threads"]
-    rest["api-rest<br/>controllers, validation, HMAC check"]
+  subgraph sync["Síncrono: petición HTTP"]
+    rest["api-rest<br/>controladores, validación, firma HMAC"]
   end
-  subgraph async["Asynchronous: scheduled workers"]
-    jobs["app-service schedulers<br/>allocation recovery, expiration,<br/>event processing, notification dispatch"]
+  subgraph async["Asíncrono: workers programados"]
+    jobs["app-service<br/>recuperación de direcciones, expiración,<br/>procesamiento de eventos, envío de webhooks"]
   end
-  subgraph core["Domain"]
-    usecase["usecase<br/>one class per operation"]
-    model["model<br/>PayIn, OnChainTransfer, JournalEntry,<br/>MerchantBalance, ports"]
+  subgraph core["Dominio"]
+    usecase["usecase<br/>un caso de uso por operación"]
+    model["model<br/>PayIn, OnChainTransfer, JournalEntry,<br/>MerchantBalance, puertos"]
   end
-  subgraph adapters["Driven adapters"]
-    persistence["persistence<br/>JPA and native SQL"]
+  subgraph adapters["Adaptadores de salida"]
+    persistence["persistence<br/>JPA y SQL nativo"]
     simulator["custody-simulator"]
-    notifier["merchant-notification<br/>signed, SSRF-safe webhooks"]
+    notifier["merchant-notification<br/>webhooks firmados"]
   end
   rest --> usecase
   jobs --> usecase
   usecase --> model
-  persistence -. implements ports .-> model
+  persistence -. implementa puertos .-> model
   simulator -.-> model
   notifier -.-> model
   persistence --> pg[("PostgreSQL")]
 ```
 
-| Component | Responsibility |
+| Componente | Responsabilidad |
 |---|---|
-| `model` | Business rules without frameworks: lifecycle transitions, transfer observation, double-entry conservation, exact balance arithmetic, and the port interfaces |
-| `usecase` | Orchestrates one operation through ports; reads time from an injected `Clock` |
-| `api-rest` | Spring MVC endpoints, request validation, custody signature verification, error envelope |
-| `persistence` | Transactions, row locks, work claims and all SQL; Flyway migrations |
-| `custody-simulator` | Deterministic `CustodyProvider` with success and failure modes |
-| `merchant-notification` | Signs and sends webhooks over HTTPS through a public-address-only resolver |
-| `app-service` | Spring Boot application: constructor wiring, configuration and schedulers |
+| `model` | Reglas de negocio sin frameworks: transiciones de estado, observación de transferencias, partida doble, aritmética exacta de saldos y los puertos |
+| `usecase` | Orquesta una operación a través de los puertos; la hora llega de un `Clock` inyectado |
+| `api-rest` | Endpoints Spring MVC, validación, verificación de la firma de custodia y sobre de respuesta |
+| `persistence` | Transacciones, bloqueos de filas, reclamo de trabajo y todo el SQL; migraciones Flyway |
+| `custody-simulator` | `CustodyProvider` determinista con modos de éxito y de fallo |
+| `merchant-notification` | Firma y envía webhooks HTTPS, solo hacia direcciones IP públicas |
+| `app-service` | Aplicación Spring Boot: cableado por constructor, configuración y workers |
 
-HTTP threads only validate and store. Everything that depends on the blockchain (processing events, settling, reversing) and every outbound webhook runs in background workers that poll PostgreSQL. No database transaction ever spans an external call.
+**Qué ocurre en la petición y qué en segundo plano.** La creación de un pay-in es síncrona: guarda la orden, llama al proveedor de custodia y responde con la dirección. La llamada al proveedor ocurre fuera de cualquier transacción, y si falla un worker la reintenta. La recepción de eventos de custodia solo valida y guarda. Todo lo que depende de la blockchain (procesar eventos, liquidar, revertir), la expiración y el envío de webhooks lo hacen workers que consultan PostgreSQL. Ninguna transacción de base de datos abarca una llamada externa.
 
-### Technology stack
-| Concern | Choice |
+### Patrones de diseño aplicados
+| Patrón | Dónde se aplica |
 |---|---|
-| Runtime | Java 21, Gradle Wrapper 8.14.3 |
+| Puertos y adaptadores (hexagonal) | Puertos en `model/*/gateways`; adaptadores en `infrastructure` |
+| Agregado, objetos de valor y máquina de estados (DDD) | `PayIn` decide cada transición; `PayInState` define las permitidas |
+| Caso de uso | Una clase por operación en `usecase` |
+| Idempotency key | `api_idempotency` guarda la huella de la petición y la respuesta exacta |
+| Transactional inbox y outbox | `custody_event` y `outbox_notification`, en la misma transacción que el cambio de estado |
+| Lease con fencing token | Reclamo de trabajo por los workers con `FOR UPDATE SKIP LOCKED` |
+| Partida doble con asiento compensatorio | `journal_entry` y `ledger_posting`; las correcciones son asientos nuevos |
+| Reintento con backoff exponencial | Asignación de direcciones, eventos y webhooks (estos últimos con jitter) |
+| Adaptador simulado | `custody-simulator` implementa el mismo puerto que un proveedor real |
+
+### Stack tecnológico
+| Área | Elección |
+|---|---|
+| Lenguaje | Java 21, Gradle Wrapper 8.14.3 |
 | Framework | Spring Boot 3.5.16 (MVC, Data JPA, scheduling, Actuator) |
-| Scaffold | Bancolombia clean-architecture plugin 3.27.0 |
-| Database | PostgreSQL 17, Flyway 11.7.2 |
-| Outbound HTTP | Spring `RestClient` over Apache HttpClient 5 |
-| Tests | JUnit 5, Mockito, AssertJ, ArchUnit, Testcontainers, JaCoCo |
-| Quality | Checkstyle, google-java-format (Spotless), dependency locking |
-| Contracts | OpenAPI 3.0.3 (Redocly lint), OpenSpec 2.4.1 |
-| Delivery | Docker Compose, Postman collection with a Newman runner |
+| Scaffold | Plugin de arquitectura limpia de Bancolombia 3.27.0 |
+| Base de datos | PostgreSQL 17, Flyway 11.7.2 |
+| HTTP saliente | Spring `RestClient` sobre Apache HttpClient 5.6 |
+| Pruebas | JUnit 5, Mockito, AssertJ, ArchUnit, Testcontainers, JaCoCo |
+| Calidad | Checkstyle, google-java-format (Spotless), bloqueo de dependencias |
+| Contratos | OpenAPI 3.0.3 (lint con Redocly), OpenSpec 2.4.1 |
+| Entrega | Docker Compose, colección Postman con Newman |
 
-### Project layout
+### Estructura del proyecto
 ```text
-applications/app-service/                 Spring Boot app: config/, scheduler/, adapter/
-domain/model/                             aggregates, value objects, ports (*/gateways)
-domain/usecase/                           one package per operation
+applications/app-service/                 aplicación Spring Boot: config/, scheduler/, adapter/
+domain/model/                             agregados, objetos de valor, puertos (*/gateways)
+domain/usecase/                           un paquete por operación
 infrastructure/entry-points/api-rest/     controller/ request/ response/ mapper/ security/ ...
 infrastructure/driven-adapters/
   persistence/                            adapter/ repository/ entity/ ...; db/migration V1-V7
-  custody-simulator/                      deterministic custody provider
-  merchant-notification/                  webhook sender, SSRF-safe resolver
-deployment/                               Dockerfiles, database roles, demo merchant receiver
-api/openapi.yaml                          wire contract
-openspec/changes/stablecoin-payins/       behavioral specification
-postman/                                  collection, synthetic environment, Newman runner
+  custody-simulator/                      proveedor de custodia determinista
+  merchant-notification/                  envío de webhooks
+deployment/                               Dockerfiles, roles de base de datos, receptor de demo
+api/openapi.yaml                          contrato HTTP
+openspec/changes/stablecoin-payins/       especificación funcional
+postman/                                  colección, entorno sintético y script de Newman
 ```
 
 ---
 
-## 3. Getting started
+## 3. Puesta en marcha
 
-**Prerequisites:** JDK 21, Docker with Compose v2, Node.js 22.20+ (only for Newman and contract tooling), `curl` and `openssl`.
+**Requisitos:** JDK 21, Docker con Compose v2, Node.js 22.20 o superior (solo para Newman y las herramientas de contratos), `curl` y `openssl`.
 
-**1. Configure.** Copy the template; never commit `.env`.
+**1. Configurar.** Copia la plantilla; nunca subas `.env` al repositorio.
 ```bash
 cp .env.example .env
 ```
 
-| Variable | Value |
+| Variable | Valor |
 |---|---|
-| `DATABASE_URL`, `DATABASE_USERNAME`, `DATABASE_MIGRATION_USERNAME` | Keep the template values |
-| `DATABASE_ADMIN_PASSWORD`, `DATABASE_MIGRATION_PASSWORD`, `DATABASE_PASSWORD` | Three different random passwords |
-| `CUSTODY_WEBHOOK_SECRET` | At least 32 random bytes, shared with the custody provider |
-| `TUMIPAY_MERCHANT_DEMO_WEBHOOK_SECRET` | At least 32 random bytes, the demo merchant's webhook signing key |
-| `WEBHOOK_ALLOWED_HOSTS` | Exact hosts accepted as `webhook_url`, comma separated, for example `merchant.example.com` |
-| `CUSTODY_SIMULATOR_MODE` | `SUCCESS` (default), `TEMPORARY_FAILURE` or `PERMANENT_FAILURE` |
-| `NOTIFICATION_EGRESS_MODE`, `MERCHANT_RECEIVER_URL` | `PUBLIC` for real HTTPS merchants; for the local demo `SIMULATION` and `http://merchant-receiver:8090/notifications` |
+| `DATABASE_URL`, `DATABASE_USERNAME`, `DATABASE_MIGRATION_USERNAME` | Deja los valores de la plantilla |
+| `DATABASE_ADMIN_PASSWORD`, `DATABASE_MIGRATION_PASSWORD`, `DATABASE_PASSWORD` | Tres contraseñas aleatorias distintas |
+| `CUSTODY_WEBHOOK_SECRET` | Al menos 32 bytes aleatorios; lo comparte el proveedor de custodia |
+| `TUMIPAY_MERCHANT_DEMO_WEBHOOK_SECRET` | Al menos 32 bytes aleatorios; clave con la que se firman los webhooks del comercio de demo |
+| `WEBHOOK_ALLOWED_HOSTS` | Hosts exactos aceptados en `webhook_url`, separados por comas, por ejemplo `merchant.example.com` |
+| `CUSTODY_SIMULATOR_MODE` | `SUCCESS` (por defecto), `TEMPORARY_FAILURE` o `PERMANENT_FAILURE` |
+| `NOTIFICATION_EGRESS_MODE`, `MERCHANT_RECEIVER_URL` | `PUBLIC` para comercios HTTPS reales; para la demo local, `SIMULATION` y `http://merchant-receiver:8090/notifications` |
 
-`openssl rand -base64 48` generates a suitable password or secret. Database passwords apply only when the volume is first created.
+`openssl rand -base64 48` genera una contraseña o un secreto adecuados. Las contraseñas de base de datos solo se aplican al crear el volumen por primera vez.
 
-**2. Build and start.**
+**2. Compilar y arrancar.**
 ```bash
 ./gradlew :app-service:bootJar
-docker compose --profile simulation up --build -d   # app, PostgreSQL, one-shot migration, demo receiver
+docker compose --profile simulation up --build -d   # app, PostgreSQL, migración y receptor de demo
 curl -s http://localhost:8081/actuator/health       # {"status":"UP",...}
 ```
-Without `--profile simulation` the demo merchant receiver is not started. A one-shot container applies the Flyway migrations as the owner role before the application starts.
+Sin `--profile simulation` no arranca el receptor de demo. Un contenedor de un solo uso aplica las migraciones Flyway con el rol propietario antes de que arranque la aplicación.
 
-| Service | Address | Override |
+| Servicio | Dirección | Variable para cambiar el puerto |
 |---|---|---|
-| Business API | `127.0.0.1:8080` | `HTTP_PORT` |
-| Health and metrics | `127.0.0.1:8081` | `MANAGEMENT_HTTP_PORT` |
+| API de negocio | `127.0.0.1:8080` | `HTTP_PORT` |
+| Salud y métricas | `127.0.0.1:8081` | `MANAGEMENT_HTTP_PORT` |
 | PostgreSQL | `127.0.0.1:5432` | `DATABASE_PORT` |
-| Demo merchant receiver | `127.0.0.1:8090` | `RECEIVER_PORT` |
+| Receptor de demo del comercio | `127.0.0.1:8090` | `RECEIVER_PORT` |
 
-The demo receiver verifies signatures, deduplicates notifications, lists them at `GET /notifications`, and can fail the next deliveries with `POST /control/failures?count=N&status=CODE`.
+El receptor de demo verifica firmas, deduplica notificaciones y las lista en `GET /notifications`. Con `POST /control/failures?count=N&status=CODE` hace fallar las siguientes entregas.
 
-**3. Operate.**
+**3. Operar.**
 ```bash
-docker compose logs -f application                   # JSON logs with correlation_id, pay_in_id, receipt_id, tx_hash
+docker compose logs -f application                   # logs JSON con correlation_id, pay_in_id, receipt_id y tx_hash
 docker compose exec postgres psql -U tumipay_migration -d tumipay
-docker compose down                                  # keeps the database volume
+docker compose down                                  # conserva el volumen de datos
 ```
-Containers run as non-root with a read-only filesystem, no Linux capabilities and images pinned by digest.
+Los contenedores se ejecutan sin root, con el sistema de archivos en solo lectura, sin capacidades de Linux y con imágenes fijadas por digest.
 
 ---
 
-## 4. Business flows
+## 4. Flujos de negocio
 
-Every example follows one order: **100 USDC on Ethereum**, which is `100000000` minor units at 6 decimals with a 12-confirmation threshold.
+Todos los ejemplos siguen la misma orden: **100 USDC en Ethereum**, es decir, `100000000` unidades mínimas con 6 decimales y un umbral de 12 confirmaciones.
 
-### Lifecycle
+### Ciclo de vida
 ```mermaid
 stateDiagram-v2
-  [*] --> CREATED: order stored
-  CREATED --> AWAITING_PAYMENT: address assigned
-  CREATED --> EXPIRED: deadline before allocation
-  CREATED --> FAILED: custody refuses permanently
-  AWAITING_PAYMENT --> DETECTED: transfer below threshold
-  AWAITING_PAYMENT --> CONFIRMED: transfer at threshold
-  AWAITING_PAYMENT --> EXPIRED: deadline, no payment
-  DETECTED --> CONFIRMED: threshold reached
-  CONFIRMED --> SETTLED: ledger entry posted
-  DETECTED --> AWAITING_PAYMENT: uncredited reorg
-  CONFIRMED --> AWAITING_PAYMENT: uncredited reorg
-  EXPIRED --> AWAITING_PAYMENT: uncredited reorg, then EXPIRED again
-  EXPIRED --> DETECTED: late report of on-time transfer
-  EXPIRED --> CONFIRMED: late report of on-time transfer
-  SETTLED --> ON_HOLD: reorg reversal or anomaly
-  AWAITING_PAYMENT --> ON_HOLD: anomaly
-  DETECTED --> ON_HOLD: anomaly
-  CONFIRMED --> ON_HOLD: anomaly
-  EXPIRED --> ON_HOLD: late or anomalous payment
-  FAILED --> ON_HOLD: payment to failed order
-  ON_HOLD --> AWAITING_PAYMENT: uncredited reorg clears the only reason
+  [*] --> CREATED: orden guardada
+  CREATED --> AWAITING_PAYMENT: dirección asignada
+  CREATED --> EXPIRED: vence antes de asignar
+  CREATED --> FAILED: custodia rechaza definitivamente
+  AWAITING_PAYMENT --> DETECTED: transferencia bajo el umbral
+  AWAITING_PAYMENT --> CONFIRMED: transferencia en el umbral
+  AWAITING_PAYMENT --> EXPIRED: vence sin pago
+  DETECTED --> CONFIRMED: alcanza el umbral
+  CONFIRMED --> SETTLED: asiento registrado
+  DETECTED --> AWAITING_PAYMENT: reorg sin abono
+  CONFIRMED --> AWAITING_PAYMENT: reorg sin abono
+  EXPIRED --> AWAITING_PAYMENT: reorg sin abono, vuelve a EXPIRED
+  EXPIRED --> DETECTED: llega tarde un pago hecho a tiempo
+  EXPIRED --> CONFIRMED: llega tarde un pago hecho a tiempo
+  SETTLED --> ON_HOLD: reverso por reorg o anomalía
+  AWAITING_PAYMENT --> ON_HOLD: anomalía
+  DETECTED --> ON_HOLD: anomalía
+  CONFIRMED --> ON_HOLD: anomalía
+  EXPIRED --> ON_HOLD: pago tardío o anómalo
+  FAILED --> ON_HOLD: pago a una orden fallida
+  ON_HOLD --> AWAITING_PAYMENT: reorg sin abono, vuelve a ON_HOLD
 ```
-The diagram shows the transitions the workflows use; `PayIn` rejects any transition outside its table and nothing partial is stored. `ON_HOLD` keeps its reasons cumulatively and is never released automatically: an operator resolves it.
+- **Transiciones válidas.** El diagrama muestra las transiciones que usan los flujos; `PayIn` rechaza cualquier otra y no se guarda nada parcial. El dominio también admite pasar a `FAILED` ante un fallo irrecuperable demostrado, pero los flujos actuales solo lo usan cuando la custodia rechaza la dirección.
+- **Pasos transitorios.** Las flechas que vuelven a `EXPIRED` u `ON_HOLD` son pasos transitorios que quedan en el historial: el estado final se decide en la misma transacción.
+- **`ON_HOLD`.** Una orden en `ON_HOLD` no sale de ese estado por sí sola y conserva todos sus motivos. El servicio no ofrece ningún mecanismo para resolverla (ni devolución ni liberación): queda para revisión fuera del sistema (ver [Consideraciones para producción](#consideraciones-para-producción)).
 
-### 4.1 Pay-in creation and deposit address allocation
-**Trigger:** `POST /api/v1/pay-ins` with an `Idempotency-Key` header.
+### 4.1 Creación del pay-in y asignación de la dirección
+**Disparador:** `POST /api/v1/pay-ins` con la cabecera `Idempotency-Key`.
 
 ```mermaid
 sequenceDiagram
-  participant M as Merchant
-  participant S as Pay-in service
+  participant M as Comercio
+  participant S as Servicio
   participant DB as PostgreSQL
-  participant C as Custody provider
+  participant C as Proveedor de custodia
   M->>S: POST /api/v1/pay-ins (Idempotency-Key)
-  S->>DB: key already used? replay the stored reply
-  S->>DB: tx 1: order CREATED, payer, history, notification, allocation work
-  S->>DB: tx 2: claim allocation work (lease, fencing token)
-  S->>C: allocate deposit address (no open transaction)
-  C-->>S: address
-  S->>DB: tx 3: bind address, AWAITING_PAYMENT, history, notification, stored reply
-  S-->>M: 201 deposit address, threshold, expiration
+  S->>DB: ¿clave ya usada? devuelve la respuesta guardada
+  S->>DB: tx 1: orden CREATED, pagador, historial, notificación, trabajo de asignación
+  S->>DB: tx 2: reclama el trabajo (lease, fencing token)
+  S->>C: pide la dirección (sin transacción abierta)
+  C-->>S: dirección
+  S->>DB: tx 3: vincula la dirección, AWAITING_PAYMENT, historial, notificación, respuesta
+  S-->>M: 201 con dirección, umbral y expiración
 ```
 
-1. The request is validated strictly: amount, asset and network, ISO country, e-mail, EVM addresses, and an HTTPS `webhook_url` whose host is allowlisted.
-2. If the merchant already used the key, the service returns the exact stored reply for the same request, `409` code `103` for a different request, or `409` code `105` while the first attempt is still running. A different key for an existing `client_order_id` returns `409` code `104`.
-3. The order is stored before custody is called, so a crash never loses it.
-4. `CreatePayInUseCase` and `AllocateDepositAddressUseCase` call the `CustodyProvider` outside any transaction, then bind the address permanently: an address is never reused.
-5. **Result:** `201` in state `AWAITING_PAYMENT` with the deposit address. If custody is temporarily unavailable the reply is `503` code `109` with `Retry-After`, and a worker retries with backoff (up to 8 attempts). A permanent refusal moves the order to `FAILED` (`502` code `110`).
+1. **Validación.** Se valida la petición: monto, activo y red, país ISO, correo, direcciones EVM y una `webhook_url` HTTPS cuyo host esté permitido.
+2. **Idempotencia.** Si el comercio ya usó la clave, el servicio responde según el caso:
+   - misma petición: la respuesta guardada, byte a byte;
+   - otra petición con la misma clave: `409` código `103`;
+   - el primer intento sigue en curso: `409` código `105`;
+   - otra clave para un `client_order_id` existente: `409` código `104`.
+3. **Orden antes que custodia.** La orden se guarda antes de llamar a la custodia, así que una caída no la pierde.
+4. **Asignación.** `CreatePayInUseCase` invoca `AllocateDepositAddressUseCase`, que llama al `CustodyProvider` dentro de la propia petición pero fuera de toda transacción. Después vincula la dirección de forma permanente: una dirección nunca se reutiliza.
+5. **Resultado:**
+   - éxito: `201` en `AWAITING_PAYMENT` con la dirección;
+   - custodia no disponible temporalmente: `503` código `109` con `Retry-After`, y un worker reintenta cada 5 s con backoff, hasta 8 intentos;
+   - rechazo definitivo: la orden pasa a `FAILED` y se responde `502` código `110`.
 
-**Expiration:** a worker every 5 s expires orders past `expires_at` (default 30 minutes, allowed 1–1440) without an eligible payment.
+**Expiración.** Un worker revisa cada 5 s las órdenes que pasaron `expires_at` sin un pago elegible y las marca `EXPIRED`. Por defecto vencen a los 30 minutos; se admite de 1 a 1440.
 
-### 4.2 Custody event ingestion
-**Trigger:** the provider posts `TRANSFER_DETECTED`, `CONFIRMATIONS_UPDATED` or `TRANSFER_REORGED` to `POST /api/v1/custody/events`.
+### 4.2 Recepción de eventos de custodia
+**Disparador:** el proveedor envía `TRANSFER_DETECTED`, `CONFIRMATIONS_UPDATED` o `TRANSFER_REORGED` a `POST /api/v1/custody/events`.
 
-1. The HMAC-SHA256 signature in `X-Custody-Signature: sha256=<hex>` is verified over the exact raw bytes (at most 32768) with a constant-time comparison, before any JSON parsing. Failure returns `401` code `107`.
-2. The fields are validated, and events dated more than 60 s in the future are rejected.
-3. `IngestCustodyEventUseCase` stores the exact bytes as a `custody_event` receipt (transactional inbox) and replies `202` with a `receipt_id`. Nothing else happens on the request thread.
-4. An identical redelivery returns the original receipt. The same `event_id` with different bytes returns `409` code `108`, is recorded as a conflict and holds the order.
+1. **Firma.** La firma `X-Custody-Signature: sha256=<hex>` se verifica sobre los bytes exactos (máximo 32768) con comparación en tiempo constante, antes de interpretar el JSON. Si falla: `401` código `107`.
+2. **Validación.** Se validan los campos y se rechazan eventos fechados más de 60 s en el futuro.
+3. **Inbox.** `IngestCustodyEventUseCase` guarda los bytes exactos como recibo `custody_event` (inbox transaccional) y responde `202` con un `receipt_id`. Nada más ocurre durante la petición.
+4. **Duplicados.**
+   - Un reenvío idéntico devuelve el recibo original.
+   - El mismo `event_id` con otros bytes responde `409` código `108`, queda registrado como conflicto y retiene la orden.
 
-Example, after `set -a; . ./.env; set +a`, with your own deposit address and timestamps:
+Ejemplo, tras cargar el entorno con `set -a; . ./.env; set +a` y usando tu propia dirección y fechas:
 ```bash
-BODY='{"event_id":"evt-1","event_type":"TRANSFER_DETECTED","network_code":"ETHEREUM","tx_hash":"0x23d2c167f6a53ad9dfb9613009a6f145a38f87526c0f169de19b352190f87be4","log_index":0,"from_address":"0x1111111111111111111111111111111111111111","to_address":"<deposit_address>","asset_code":"USDC","token_contract":"0x0000000000000000000000000000000000000001","amount":"100000000","block_number":"100","confirmations":2,"occurred_at":"<after created_at>","event_at":"<not in the future>"}'
+BODY='{"event_id":"evt-1","event_type":"TRANSFER_DETECTED","network_code":"ETHEREUM","tx_hash":"0x23d2c167f6a53ad9dfb9613009a6f145a38f87526c0f169de19b352190f87be4","log_index":0,"from_address":"0x1111111111111111111111111111111111111111","to_address":"<deposit_address>","asset_code":"USDC","token_contract":"0x0000000000000000000000000000000000000001","amount":"100000000","block_number":"100","confirmations":2,"occurred_at":"<posterior a created_at>","event_at":"<no futura>"}'
 SIG=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$CUSTODY_WEBHOOK_SECRET" -hex | sed 's/^.* //')
 curl -s -X POST http://localhost:8080/api/v1/custody/events \
   -H 'Content-Type: application/json' -H "X-Custody-Signature: sha256=$SIG" --data-binary "$BODY"
 ```
 
-### 4.3 Detection, confirmations and settlement
-**Trigger:** the event-processing worker, every second.
+### 4.3 Detección, confirmaciones y liquidación
+**Disparador:** el worker de eventos, cada segundo.
 
 ```mermaid
 sequenceDiagram
-  participant W as Event worker
+  participant W as Worker de eventos
   participant DB as PostgreSQL
-  W->>DB: claim up to 20 due receipts (SKIP LOCKED, lease token)
-  loop each receipt, one transaction
-    W->>DB: lock transfer identity, address, order, receipt
-    W->>W: fold the observation into transfer and order
-    alt 12 confirmations and nothing unresolved
-      W->>DB: journal entry and 2 postings, SETTLED, history, notification
-    else below threshold
-      W->>DB: DETECTED, history, notification
+  W->>DB: reclama hasta 20 recibos pendientes (SKIP LOCKED, lease)
+  loop cada recibo, en una transacción
+    W->>DB: bloquea transferencia, dirección, orden y recibo
+    W->>W: aplica la observación a la transferencia y a la orden
+    alt 12 confirmaciones y nada pendiente
+      W->>DB: asiento y 2 apuntes, SETTLED, historial, notificación
+    else por debajo del umbral
+      W->>DB: DETECTED, historial, notificación
     end
-    W->>DB: receipt PROCESSED, commit (the database checks the entry balances)
+    W->>DB: recibo PROCESSED y commit (la base verifica el cuadre)
   end
 ```
 
-1. `ProcessCustodyEventsUseCase` routes each receipt to its order through the destination address and folds it into the transfer, identified by `(network, tx_hash, log_index)`.
-2. Events may arrive in any order. Confirmations before detection simply create the transfer, an older observation never lowers the count, and observations sharing one `event_at` keep the highest count. Only changed transfer facts, or a newer observation with fewer confirmations, count as a conflict.
-3. Eligibility uses the on-chain time `occurred_at`, not arrival time: `created_at <= occurred_at < expires_at`. A transfer detected on time does not expire while waiting for confirmations.
-4. At 12 confirmations the order passes through `CONFIRMED` to `SETTLED` in the same transaction: debit `CUSTODY_ASSET` and credit the merchant's `MERCHANT_LIABILITY`, 100 USDC each.
-5. Settlement waits while another receipt for the same address is still pending, exhausted or quarantined, and never happens for a conflicting or reorganized transfer.
-6. **Result:** the order is `SETTLED`, and `GET /api/v1/merchants/{id}/balances/USDC` returns `"balance":"100000000","decimals":6`.
+1. **Enrutado.** `ProcessCustodyEventsUseCase` asocia cada recibo a su orden por la dirección de destino y lo aplica a la transferencia, identificada por `(network, tx_hash, log_index)`.
+2. **Orden de llegada.** Los eventos pueden llegar en cualquier orden:
+   - confirmaciones antes de la detección: crean la transferencia;
+   - una observación más antigua: nunca baja el conteo;
+   - varias con el mismo `event_at`: conservan el conteo más alto.
 
-**Concurrency and recovery.** Locks are always taken in the same order (transfer identity, address, order, receipt), and ingestion takes the same identity and address locks, so a reorg accepted concurrently is always seen before settling. Unique indexes reject a second settlement even if application logic failed. A crashed worker's claim returns when its lease expires, and a stale worker's fencing token no longer matches, so it writes nothing.
+   Solo cuentan como conflicto unos datos de transferencia distintos o una observación más nueva con menos confirmaciones.
+3. **Elegibilidad.** Se usa la hora on-chain `occurred_at`, no la de llegada: `created_at <= occurred_at < expires_at`. Una transferencia detectada a tiempo no vence mientras espera confirmaciones.
+4. **Liquidación.** Con 12 confirmaciones la orden pasa por `CONFIRMED` a `SETTLED` en la misma transacción: débito a `CUSTODY_ASSET` y crédito a `MERCHANT_LIABILITY` del comercio, 100 USDC cada uno.
+5. **Espera de seguridad.** La liquidación espera mientras otro recibo de la misma dirección siga pendiente, agotado o en cuarentena, y nunca ocurre para una transferencia en conflicto o revertida.
+6. **Resultado:** la orden queda `SETTLED`, y `GET /api/v1/merchants/{id}/balances/USDC` devuelve `"balance":"100000000","decimals":6`.
 
-### 4.4 Reorganization and reversal
-**Trigger:** a `TRANSFER_REORGED` event for the same `tx_hash` and `log_index`.
+**Concurrencia y recuperación.**
+- Los bloqueos se toman siempre en el mismo orden: transferencia, dirección, orden y recibo. La recepción toma los mismos bloqueos de transferencia y dirección, así que una reorganización aceptada en paralelo se ve siempre antes de liquidar.
+- Índices únicos rechazan una segunda liquidación aunque fallara la lógica de la aplicación.
+- Si un worker cae, su trabajo vuelve a quedar disponible cuando vence el lease.
+- Un worker atrasado ya no tiene un fencing token válido y no escribe nada.
 
-1. The transfer is marked reorganized; this is terminal and it is never re-credited automatically.
-2. **Already settled:** one exact reversal entry (debit merchant liability, credit custody, 100 USDC) is appended and the order moves to `ON_HOLD` with reason `REORGANIZED`. The original entry is never changed, and the balance returns to `0`.
-3. **Not yet settled:** the order returns to `AWAITING_PAYMENT`, or to `EXPIRED` if its deadline has passed. No ledger entry is written.
-4. Concurrent or repeated reorg deliveries still produce a single reversal, enforced by a unique reference to the original entry.
+### 4.4 Reorganización y reverso
+**Disparador:** un `TRANSFER_REORGED` con el mismo `tx_hash` y `log_index`.
 
-### 4.5 Merchant webhook notification
-**Trigger:** every state change commits one immutable notification in the same transaction (transactional outbox); the dispatch worker runs every second.
+1. **Transferencia revertida.** Queda marcada como revertida de forma definitiva y nunca se vuelve a acreditar automáticamente.
+2. **Si ya estaba liquidada.** Se añade un único asiento de reverso exacto: débito al pasivo del comercio y crédito a custodia, 100 USDC. La orden pasa a `ON_HOLD` con motivo `REORGANIZED` y el saldo vuelve a `0`. El asiento original nunca se modifica.
+3. **Si aún no estaba liquidada.** La orden vuelve a `AWAITING_PAYMENT`, o a `EXPIRED` si ya venció, o a `ON_HOLD` si estaba retenida. No se escribe ningún asiento.
+4. **Repeticiones.** Reorganizaciones repetidas o concurrentes producen un solo reverso, porque la referencia al asiento original es única.
 
-1. The worker claims due notifications in per-order sequence: a later state is never delivered before an earlier one.
-2. It sends the stored bytes with `X-Notification-Id` and `X-TumiPay-Signature: sha256=<hex>`, outside any transaction. Only allowlisted HTTPS hosts that resolve to public addresses are contacted, and redirects are not followed.
-3. `2xx` marks it `DELIVERED`. Transport errors, `408`, `425`, `429` and `5xx` retry with full-jitter backoff capped at 300 s, up to 8 attempts. Other responses fail it and block that order's later notifications until an operator runs `SELECT redrive_notification('<id>', 'incident-ref')`.
-4. Delivery is at least once, so merchants deduplicate by `X-Notification-Id`. Delivery never affects orders, settlements or balances.
+### 4.5 Notificación al comercio
+**Disparador:** cada cambio de estado guarda una notificación inmutable en la misma transacción (outbox transaccional). El worker de envío corre cada segundo.
 
-A worker cycle that fails rolls back completely and the schedule keeps running: unclaimed work stays pending, and claimed work returns when its lease expires. Transient database failures (timeouts, no available connection) are logged once at `WARN`; anything else is logged at `ERROR` with its stack trace. Exhausted allocations and events have equivalent audited functions, `redrive_address_allocation` and `redrive_custody_event`.
+1. **Orden.** El worker toma las notificaciones pendientes respetando la secuencia de cada orden: un estado posterior nunca se entrega antes que uno anterior.
+2. **Envío.** Envía los bytes guardados con `X-Notification-Id` y `X-TumiPay-Signature: sha256=<hex>`, fuera de cualquier transacción.
+   - En modo `PUBLIC` solo contacta hosts HTTPS permitidos que resuelvan a IP públicas; en `SIMULATION` todo va al receptor de demo.
+   - No sigue redirecciones.
+   - Timeouts: 2 s de conexión y 5 s de respuesta.
+3. **Resultado del envío.**
+   - `2xx`: la notificación queda `DELIVERED`.
+   - Error de transporte, `408`, `425`, `429` o `5xx`: se reintenta con backoff exponencial con jitter, hasta 300 s y como máximo 8 intentos.
+   - Cualquier otra respuesta: la notificación falla y bloquea las siguientes de esa orden hasta que un operador ejecute `SELECT redrive_notification('<id>', 'incident-ref')`.
+4. **Al menos una vez.** El comercio debe deduplicar por `X-Notification-Id`. La entrega nunca afecta a órdenes, liquidaciones ni saldos.
 
-### Exceptional scenarios
-| Scenario | Outcome |
+**Fallos de un worker.**
+- Un ciclo que falla hace rollback completo y el programador sigue funcionando: el trabajo no reclamado sigue pendiente y el reclamado vuelve al vencer su lease.
+- Los fallos transitorios de base de datos (timeouts, falta de conexión) se registran una vez como `WARN`. Cualquier otro fallo se registra como `ERROR` con su traza.
+- Las asignaciones y los eventos agotados tienen funciones equivalentes y auditadas: `redrive_address_allocation` y `redrive_custody_event`.
+
+### 4.6 Escenarios excepcionales
+| Escenario | Resultado |
 |---|---|
-| Underpayment or overpayment | `ON_HOLD` (`UNDERPAYMENT` / `OVERPAYMENT`); never partially credited |
-| Payment after `expires_at`, or before the order existed | `ON_HOLD` (`LATE_PAYMENT` / `BEFORE_CREATION`) |
-| On-time transfer reported after expiration | `EXPIRED` continues to `DETECTED` or `CONFIRMED` and settles normally |
-| Second transfer to the same address | `ON_HOLD` (`MULTIPLE_TRANSFERS`); transfers are never aggregated and a valid settlement is kept |
-| Unknown token contract on the network | `ON_HOLD` (`INVALID_ASSET_NETWORK`) |
-| Same event ID with different bytes, or changed transfer facts | `409` code `108`; `ON_HOLD` (`CONFLICTING_TRANSFER_FACTS`) |
-| Duplicate event | Original receipt returned; no second transfer, transition or notification |
-| Payment to an order whose allocation failed | `ON_HOLD` (`PROCESSING_FAILED`) |
-| Reorg after settlement | Reversal entry; `ON_HOLD` (`REORGANIZED`) |
+| Pago menor o mayor al esperado | `ON_HOLD` (`UNDERPAYMENT` / `OVERPAYMENT`); nunca se acredita parcialmente |
+| Pago posterior a `expires_at`, o anterior a la orden | `ON_HOLD` (`LATE_PAYMENT` / `BEFORE_CREATION`) |
+| Pago hecho a tiempo pero informado tras vencer | `EXPIRED` continúa a `DETECTED` o `CONFIRMED` y se liquida normalmente |
+| Segunda transferencia a la misma dirección | `ON_HOLD` (`MULTIPLE_TRANSFERS`); las transferencias nunca se suman y una liquidación válida se conserva |
+| Contrato de token desconocido en la red | `ON_HOLD` (`INVALID_ASSET_NETWORK`) |
+| Mismo `event_id` con otros bytes, o datos de transferencia cambiados | `409` código `108`; `ON_HOLD` (`CONFLICTING_TRANSFER_FACTS`) |
+| Evento duplicado | Devuelve el recibo original; no crea otra transferencia, transición ni notificación |
+| Pago a una orden cuya asignación falló | `ON_HOLD` (`PROCESSING_FAILED`) |
+| Reorganización después de liquidar | Asiento de reverso; `ON_HOLD` (`REORGANIZED`) |
 
 ---
 
-## 5. Database
+## 5. Base de datos
 
-Flyway migrations `V1`–`V7` (in `infrastructure/driven-adapters/persistence/src/main/resources/db/migration`) create 25 tables; Hibernate only validates the schema.
+Las migraciones Flyway `V1` a `V7` (en `infrastructure/driven-adapters/persistence/src/main/resources/db/migration`) crean 25 tablas. Hibernate solo valida el esquema.
 
 ```mermaid
 erDiagram
-  merchant ||--o{ pay_in : owns
-  payer ||--|| pay_in : "snapshot of"
-  asset ||--o{ asset_network : "deployed as"
-  network ||--o{ asset_network : hosts
-  asset_network ||--o{ pay_in : denominates
-  pay_in ||--o| api_idempotency : "created by key"
-  pay_in ||--o| address_request : "allocation work"
-  pay_in ||--o| deposit_address : "paid at"
-  address_guard ||--o| deposit_address : binds
-  pay_in ||--o{ transfer : "observed transfers"
-  transfer_guard ||..o| transfer : "same identity"
-  transfer_guard ||..o{ custody_event : observations
-  custody_event ||--o{ custody_event_conflict : "changed bytes"
-  pay_in ||--o{ state_history : history
-  state_history ||--o| outbox_notification : notifies
-  outbox_notification ||--|| notification_delivery : "delivery work"
-  notification_delivery ||--o{ notification_attempt : attempts
-  merchant ||--o{ ledger_account : "liability owner"
-  asset_network ||--o{ ledger_account : "per deployment"
-  pay_in ||--o{ journal_entry : "settlement or reversal"
-  journal_entry ||--o| journal_entry : "reversed by"
-  journal_entry ||--|{ ledger_posting : "two legs"
-  ledger_account ||--o{ ledger_posting : "posted to"
+  merchant ||--o{ pay_in : tiene
+  payer ||--|| pay_in : "datos de"
+  asset ||--o{ asset_network : "desplegado como"
+  network ||--o{ asset_network : aloja
+  asset_network ||--o{ pay_in : denomina
+  pay_in ||--o| api_idempotency : "creada con clave"
+  pay_in ||--o| address_request : "trabajo de asignación"
+  pay_in ||--o| deposit_address : "se paga en"
+  address_guard ||--o| deposit_address : vincula
+  pay_in ||--o{ transfer : "transferencias"
+  transfer_guard ||..o| transfer : "misma identidad"
+  transfer_guard ||..o{ custody_event : observaciones
+  custody_event ||--o{ custody_event_conflict : "bytes distintos"
+  pay_in ||--o{ state_history : historial
+  state_history ||--o| outbox_notification : notifica
+  outbox_notification ||--|| notification_delivery : "trabajo de envío"
+  notification_delivery ||--o{ notification_attempt : intentos
+  merchant ||--o{ ledger_account : "titular del pasivo"
+  asset_network ||--o{ ledger_account : "por despliegue"
+  pay_in ||--o{ journal_entry : "liquidación o reverso"
+  journal_entry ||--o| journal_entry : "revertido por"
+  journal_entry ||--|{ ledger_posting : "dos apuntes"
+  ledger_account ||--o{ ledger_posting : "se apunta en"
 ```
-Dotted lines are matched by transfer identity under shared locks rather than foreign keys, because a provider can report a transfer before any order owns its address. The three redrive audit tables and `pay_in_metadata` are omitted from the diagram.
+Las líneas punteadas se relacionan por la identidad de la transferencia bajo bloqueos compartidos, no por claves foráneas, porque el proveedor puede informar de una transferencia antes de que alguna orden tenga esa dirección. El diagrama omite `pay_in_metadata` y las tres tablas de auditoría de redrive.
 
-| Group | Table | Purpose |
+| Grupo | Tabla | Para qué sirve |
 |---|---|---|
-| Merchants and payers | `merchant` | Configured merchant and a reference to its signing key (never the secret) |
-| | `payer` | Immutable payer snapshot per order |
-| Assets and networks | `asset`, `network` | Supported stablecoins and chains; `network.required_confirmations` (Ethereum 12, Polygon 128) |
-| | `asset_network` | A deployment: token contract, decimals and maximum amount on one network |
-| Pay-ins and addresses | `pay_in` | The order: agreed terms (snapshotted), state, hold reasons, settlement and reversal references |
-| | `pay_in_metadata` | Merchant key/value metadata |
-| | `api_idempotency` | Idempotency key, request fingerprint and exact stored reply |
-| | `address_request` | Address allocation work with lease and retries |
-| | `address_guard`, `deposit_address` | Permanent binding of an address to one order |
-| Custody events and transfers | `custody_event` | Inbox: exact signed bytes, parsed facts and processing status |
-| | `custody_event_conflict` | Changed bytes received for a known event ID |
-| | `transfer_guard` | Canonical transfer identity, first facts, reorganized and conflicting flags |
-| | `transfer` | The transfer as seen by its order: amount, confirmations, reorg state |
-| Lifecycle history | `state_history` | Immutable ordered transitions with their financial effect |
-| Financial ledger | `ledger_account` | `CUSTODY_ASSET` per deployment, `MERCHANT_LIABILITY` per merchant and deployment |
-| | `journal_entry` | One settlement or reversal |
-| | `ledger_posting` | The debit and credit legs |
-| Notifications and recovery | `outbox_notification` | Immutable notification payload and per-order sequence |
-| | `notification_delivery`, `notification_attempt` | Delivery status, lease and retries; audit of every attempt |
-| | `address_request_redrive`, `custody_event_redrive`, `notification_redrive` | Audit of operator redrives |
+| Comercios y pagadores | `merchant` | Comercio configurado y referencia a su clave de firma (nunca el secreto) |
+| | `payer` | Datos inmutables del pagador de cada orden |
+| Activos y redes | `asset`, `network` | Stablecoins y redes soportadas; `network.required_confirmations` (Ethereum 12, Polygon 128) |
+| | `asset_network` | Un despliegue: contrato del token, decimales y monto máximo en una red |
+| Pay-ins y direcciones | `pay_in` | La orden: condiciones acordadas, estado, motivos de retención y referencias a liquidación y reverso |
+| | `pay_in_metadata` | Metadatos clave/valor del comercio |
+| | `api_idempotency` | Clave de idempotencia, huella de la petición y respuesta exacta |
+| | `address_request` | Trabajo de asignación de dirección con lease y reintentos |
+| | `address_guard`, `deposit_address` | Vínculo permanente de una dirección con una sola orden |
+| Eventos y transferencias | `custody_event` | Inbox: bytes firmados exactos, datos interpretados y estado de procesamiento |
+| | `custody_event_conflict` | Bytes distintos recibidos para un `event_id` conocido |
+| | `transfer_guard` | Identidad canónica de la transferencia, sus primeros datos y las marcas de revertida o en conflicto |
+| | `transfer` | La transferencia vista desde su orden: monto, confirmaciones, reorganización |
+| Historial | `state_history` | Transiciones ordenadas e inmutables con su efecto financiero |
+| Ledger | `ledger_account` | `CUSTODY_ASSET` por despliegue; `MERCHANT_LIABILITY` por comercio y despliegue |
+| | `journal_entry` | Una liquidación o un reverso |
+| | `ledger_posting` | Los apuntes de débito y crédito |
+| Notificaciones y recuperación | `outbox_notification` | Notificación inmutable con su secuencia por orden |
+| | `notification_delivery`, `notification_attempt` | Estado de entrega, lease y reintentos; registro de cada intento |
+| | `address_request_redrive`, `custody_event_redrive`, `notification_redrive` | Auditoría de las reactivaciones del operador |
 
-**The ledger is the only source of truth for merchant balances.** There is no balance column anywhere: a balance is credits minus debits on the merchant's liability accounts.
+### Ledger de partida doble
+**El ledger es la única fuente de verdad del saldo del comercio.** No existe una columna de saldo: el saldo es la suma de créditos menos débitos en las cuentas de pasivo del comercio.
 
-| Entry | Account | Debit | Credit |
+| Asiento | Cuenta | Débito | Crédito |
 |---|---|---:|---:|
-| Settlement | `CUSTODY_ASSET` (USDC on Ethereum) | 100000000 | |
-| Settlement | `MERCHANT_LIABILITY` (merchant, USDC on Ethereum) | | 100000000 |
-| Reversal | `MERCHANT_LIABILITY` (merchant, USDC on Ethereum) | 100000000 | |
-| Reversal | `CUSTODY_ASSET` (USDC on Ethereum) | | 100000000 |
+| Liquidación | `CUSTODY_ASSET` (USDC en Ethereum) | 100000000 | |
+| Liquidación | `MERCHANT_LIABILITY` (comercio, USDC en Ethereum) | | 100000000 |
+| Reverso | `MERCHANT_LIABILITY` (comercio, USDC en Ethereum) | 100000000 | |
+| Reverso | `CUSTODY_ASSET` (USDC en Ethereum) | | 100000000 |
 
-After settlement the balance is 100 USDC; after the reversal it is 0. Amounts are `BigInteger` in Java and `NUMERIC(78,0)` (bounded to uint256) in PostgreSQL. When an asset has deployments with different decimals, balances are rescaled exactly to the largest precision, never rounded.
+Tras la liquidación el saldo es 100 USDC; tras el reverso, 0.
+- **Precisión.** Los montos son `BigInteger` en Java y `NUMERIC(78,0)` en PostgreSQL, acotados a uint256.
+- **Varios decimales.** Si un activo tiene despliegues con distintos decimales, los saldos se reescalan exactamente a la mayor precisión, sin redondear.
 
-**Integrity enforced by PostgreSQL**, independently of the application:
-- Ledger, history, payer, address, outbox and audit rows are append-only; `UPDATE` or `DELETE` fails with SQLSTATE 55000.
-- A deferred trigger checks at commit that each entry has exactly one debit and one credit of equal amount on the right accounts, that a settlement matches its order and a recorded transfer, and that a reversal exactly inverts its original.
-- Unique indexes allow one settlement per order and per transfer, one reversal per settlement, one order per `(merchant, client_order_id)`, one key per `(merchant, Idempotency-Key)` and one receipt per `(provider, event_id)`.
-- Migrations run as the owner `tumipay_migration`. The application connects as `tumipay_runtime`, which cannot update or delete ledger rows, disable triggers, truncate tables or run redrive functions.
+**Integridad garantizada por PostgreSQL**, con independencia de la aplicación:
+- **Solo inserción.** Las filas del ledger, el historial, los pagadores, las direcciones, el outbox y la auditoría no se pueden modificar: `UPDATE` o `DELETE` fallan con SQLSTATE 55000.
+- **Cuadre al confirmar.** Un trigger diferido comprueba en el commit que:
+  - cada asiento tenga exactamente un débito y un crédito del mismo monto en las cuentas correctas;
+  - una liquidación corresponda a su orden y a una transferencia registrada;
+  - un reverso invierta exactamente el original.
+- **Unicidad.** Índices únicos permiten:
+  - una liquidación por orden y por transferencia, y un reverso por liquidación;
+  - una orden por `(merchant, client_order_id)` y una clave por `(merchant, Idempotency-Key)`;
+  - un recibo por `(provider, event_id)`.
+- **Roles separados.** Las migraciones se ejecutan con el rol propietario `tumipay_migration`. La aplicación usa `tumipay_runtime`, que no puede modificar ni borrar el ledger, desactivar triggers, vaciar tablas ni ejecutar las funciones de redrive.
 
-**Inspecting an order** (`docker compose exec postgres psql -U tumipay_migration -d tumipay`):
+**Consultar una orden** (`docker compose exec postgres psql -U tumipay_migration -d tumipay`):
 ```sql
 \set pay_in_id '<pay_in_id>'
 SELECT sequence, previous_state, state, reason, hold_reasons, financial_effect
@@ -401,141 +459,223 @@ WHERE j.pay_in_id = :'pay_in_id' ORDER BY j.recorded_at, p.side DESC;
 
 ---
 
-## 6. API overview
+## 6. API
 
-The [OpenAPI contract](api/openapi.yaml) is the authoritative definition; the running service also serves it at `GET /openapi.yaml`.
+El [contrato OpenAPI](api/openapi.yaml) es la definición oficial; el servicio también lo publica en `GET /openapi.yaml`.
 
-| Endpoint | Purpose |
+| Endpoint | Uso |
 |---|---|
-| `POST /api/v1/pay-ins` | Create a pay-in, or replay it with the same `Idempotency-Key` |
-| `GET /api/v1/pay-ins/{pay_in_id}` | Order with the first pages of transfers and history |
-| `GET /api/v1/pay-ins/{pay_in_id}/transfers` | On-chain transfers, cursor-paginated |
-| `GET /api/v1/pay-ins/{pay_in_id}/state-history` | Lifecycle history, cursor-paginated |
-| `GET /api/v1/merchants/{merchant_id}/balances/{asset_code}` | Balance derived from the ledger |
-| `POST /api/v1/custody/events` | Signed custody event intake |
-| `GET /actuator/health`, `/actuator/metrics` (port 8081) | Health and metrics, for example `tumipay.notifications{status}` |
+| `POST /api/v1/pay-ins` | Crea un pay-in o repite la respuesta con el mismo `Idempotency-Key` |
+| `GET /api/v1/pay-ins/{pay_in_id}` | Orden con las primeras páginas de transferencias e historial |
+| `GET /api/v1/pay-ins/{pay_in_id}/transfers` | Transferencias on-chain, paginadas por cursor |
+| `GET /api/v1/pay-ins/{pay_in_id}/state-history` | Historial de estados, paginado por cursor |
+| `GET /api/v1/merchants/{merchant_id}/balances/{asset_code}` | Saldo calculado a partir del ledger |
+| `POST /api/v1/custody/events` | Recepción de eventos firmados del proveedor |
+| `GET /actuator/health`, `/actuator/metrics` (puerto 8081) | Salud y métricas, por ejemplo `tumipay.notifications{status}` |
 
-**Conventions:**
-- **Money** is an integer string in minor units (`"100000000"` with `"decimals":6`); floating point is never used.
-- **Idempotency:** `Idempotency-Key` is required on creation and scoped to the merchant. Custody events are deduplicated by `event_id`, and notifications keep a stable `X-Notification-Id`.
-- **Signatures:** custody events carry `X-Custody-Signature: sha256=<hex>`, the HMAC-SHA256 of the raw body with `CUSTODY_WEBHOOK_SECRET`. Merchant webhooks carry `X-TumiPay-Signature`, computed the same way with the merchant's key.
-- **Envelope:** every response is `{"response_code","response_message","payload"}` in `snake_case`; success is `"000"` with `"Successful operation"`. Errors carry a stable `error` name, the `correlation_id` and the invalid `fields`, never request values. Every response has an `X-Correlation-Id`, also present in the logs.
+**Convenciones:**
+- **Montos:** cadenas enteras en unidades mínimas (`"100000000"` con `"decimals":6`). Nunca se usa punto flotante.
+- **Idempotencia:** `Idempotency-Key` es obligatorio al crear y es propio de cada comercio. Los eventos de custodia se deduplican por `event_id`, y las notificaciones mantienen un `X-Notification-Id` estable.
+- **Firmas:**
+  - los eventos de custodia llevan `X-Custody-Signature: sha256=<hex>`, el HMAC-SHA256 del cuerpo exacto con `CUSTODY_WEBHOOK_SECRET`;
+  - los webhooks al comercio llevan `X-TumiPay-Signature`, calculado igual con la clave del comercio.
+- **Sobre de respuesta:** toda respuesta es `{"response_code","response_message","payload"}` en `snake_case`; el éxito es `"000"` con `"Successful operation"`.
+- **Errores:** traen un nombre `error` estable, el `correlation_id` y los `fields` inválidos, nunca los valores enviados.
+- **Correlación:** toda respuesta lleva `X-Correlation-Id`, que también aparece en los logs.
 
-### Error codes
-| Code | Meaning | Code | Meaning |
+**Qué garantiza la firma HMAC y qué no.**
+- **Garantiza:** que el evento lo emitió quien conoce el secreto y que los bytes no cambiaron.
+- **No incluye fecha firmada.** Quien capture un cuerpo válido puede reenviarlo sin límite de tiempo. Ese reenvío no tiene efecto, porque el mismo `event_id` devuelve el recibo original y los recibos se conservan de forma permanente.
+- **No sirve para fabricar eventos.** Inventar un evento nuevo o alterar uno exige conocer el secreto.
+- **No protege la confidencialidad.** Para eso hace falta TLS en el transporte.
+- **Webhooks salientes.** Ocurre lo mismo con los webhooks al comercio: el comercio debe deduplicar por `X-Notification-Id` y descartar secuencias antiguas.
+
+<a id="error-codes"></a>
+### Códigos de error
+| Código | Significado | Código | Significado |
 |---|---|---|---|
-| `100` | Invalid request | `108` | Provider event conflict |
-| `101` | Unsupported asset or network | `109` | Custody temporarily unavailable |
-| `102` | Merchant not found | `110` | Custody permanent failure |
-| `103` | Idempotency key reused with another request | `111` | Storage unavailable |
-| `104` | Client order ID already used | `112` | Resource not found |
-| `105` | Creation in progress | `113` | Request too large |
-| `106` | Pay-in not found | `114` | Internal error |
-| `107` | Invalid signature | | |
+| `100` | Petición inválida | `108` | Conflicto en un evento del proveedor |
+| `101` | Activo o red no soportados | `109` | Custodia no disponible temporalmente |
+| `102` | Comercio no encontrado | `110` | Fallo definitivo de custodia |
+| `103` | Clave de idempotencia reutilizada con otra petición | `111` | Almacenamiento no disponible |
+| `104` | `client_order_id` ya usado | `112` | Recurso no encontrado |
+| `105` | Creación en curso | `113` | Petición demasiado grande |
+| `106` | Pay-in no encontrado | `114` | Error interno |
+| `107` | Firma inválida | | |
 
 ---
 
-## 7. Testing
+## 7. Pruebas y calidad
 
-### Postman and Newman
-`postman/` holds the collection (14 folders, 98 requests with assertions), a synthetic environment and `run-newman.sh`. A pre-request script signs every custody event, and requests that depend on the workers poll until the expected state appears.
+### Postman y Newman
+`postman/` contiene la colección (14 carpetas y 98 peticiones con aserciones), un entorno sintético y `run-newman.sh`. Un script previo firma cada evento de custodia, y las peticiones que dependen de los workers repiten la consulta hasta ver el estado esperado.
 
-**Manual run.** Import both JSON files. In the environment, set `custody_webhook_secret` to your `CUSTODY_WEBHOOK_SECRET` and `webhook_host` to a host in `WEBHOOK_ALLOWED_HOSTS`. Run folder `00` (setup) first. Folder `01` is the main 100 USDC lifecycle (create, detect, confirm, settle, notifications, balance), and folder `08` adds the reorg and reversal.
+**Ejecución manual.**
+1. Importa los dos archivos JSON.
+2. En el entorno, pon tu `CUSTODY_WEBHOOK_SECRET` en `custody_webhook_secret`, y en `webhook_host` un host incluido en `WEBHOOK_ALLOWED_HOSTS`.
+3. Ejecuta primero la carpeta `00` (preparación). La `01` recorre el pago de 100 USDC completo (creación, detección, confirmación, liquidación, notificaciones y saldo), y la `08` añade la reorganización y el reverso.
 
-**Complete run.** On a freshly started stack with `NOTIFICATION_EGRESS_MODE=SIMULATION`, because the scenarios assert on receiver counters:
+**Ejecución completa.** Necesita un stack recién arrancado con `NOTIFICATION_EGRESS_MODE=SIMULATION`, porque los escenarios comprueban los contadores del receptor:
 ```bash
 docker compose --profile simulation up --build -d
 postman/run-newman.sh
 ```
-The script runs folders 00–12, performs scenario 12's operator redrive, runs folder 13, and exits non-zero on any failed assertion. The secret is written only to a temporary `0600` file.
+El script ejecuta las carpetas 00 a 12, hace el redrive del operador que necesita el escenario 12 y ejecuta la carpeta 13. Termina con error ante cualquier aserción fallida. El secreto solo se escribe en un archivo temporal con permisos `0600`.
 
-| Folders | Scenarios |
+| Carpetas | Escenarios |
 |---|---|
-| 00–02 | Setup, successful lifecycle, idempotent replay and duplicate events |
-| 03–04 | Validation and signature errors; out-of-order and equal-time confirmations |
-| 05–07 | Underpayment, overpayment, multiple transfers |
-| 08–10 | Reorganization and reversal, conflicting event, expiration and late payment |
-| 11–13 | Webhook retries, permanent failure, recovery after redrive |
+| 00–02 | Preparación, ciclo completo, repetición idempotente y eventos duplicados |
+| 03–04 | Errores de validación y de firma; eventos desordenados y confirmaciones con el mismo instante |
+| 05–07 | Pago menor, pago mayor, varias transferencias |
+| 08–10 | Reorganización y reverso, evento en conflicto, expiración y pago tardío |
+| 11–13 | Reintentos de webhooks, fallo definitivo, recuperación tras redrive |
 
-### Automated tests
+### Pruebas automatizadas
 ```bash
-./gradlew test               # unit, HTTP and architecture tests; no Docker needed
-./gradlew integrationTest    # PostgreSQL integration tests through Testcontainers (needs Docker)
+./gradlew test               # unitarias, HTTP y de arquitectura; no necesita Docker
+./gradlew integrationTest    # integración contra PostgreSQL real con Testcontainers (necesita Docker)
 npm ci --ignore-scripts && npm run validate:spec && npm run lint:api
-./gradlew clean build integrationTest validateStructure spotlessCheck jacocoMergedReport   # full gate
+./gradlew clean build integrationTest validateStructure spotlessCheck jacocoMergedReport   # gate completo
 ```
-The full gate is what CI (`.github/workflows/ci.yaml`) runs: compilation, every test, the Bancolombia `validateStructure`, Checkstyle (no `var`, no field injection, complexity at most 10), formatting and merged coverage in `build/reports/jacoco/jacocoMergedReport/`.
 
-**Two kinds of evidence.** Newman runs sequential end-to-end scenarios against the real running service. Concurrency guarantees cannot be shown that way, so PostgreSQL integration tests run real races with independent connections and barriers: concurrent settlement, concurrent reorgs, settlement racing reorg ingestion or expiration, competing workers, lease fencing and transaction deadlines.
+**Dos tipos de evidencia.**
+- **Newman** recorre escenarios de extremo a extremo, uno detrás de otro, contra el servicio en ejecución.
+- **Pruebas de integración contra PostgreSQL.** La concurrencia no se puede demostrar así, de modo que estas pruebas provocan carreras reales con conexiones independientes y barreras: liquidaciones simultáneas, reorganizaciones simultáneas, liquidación contra reorganización o expiración, workers compitiendo, fencing de leases y transacciones que superan su plazo.
 
-| Assessment scenario | Integration tests (examples) |
+| Escenario exigido | Pruebas de integración (ejemplos) |
 |---|---|
-| Duplicate event | `concurrentIdenticalDeliveriesStoreOneReceipt` |
-| Out-of-order events | `confirmationsBeforeOlderDetectionDoNotRegress`, `concurrentWorkersFoldingConfirmationsSharingOneEventAtSettleOnce` |
-| Reorganization | `reorganizationAfterSettlementAppendsOneExactReversal`, `concurrentReorganizationsReverseOnce` |
-| Underpayment and overpayment | `underpaymentOverpaymentAndLateArrivalAreHeld` |
-| Expiration | `expirationRacingAnOnTimeThresholdObservationSettlesExactlyOnce` |
-| Concurrent crediting | `concurrentWorkersSettleOnceAcrossIndependentTransactions`, `settlementRacingReorganizationIngestionNeverLeavesUncompensatedCredit` |
+| Evento duplicado | `concurrentIdenticalDeliveriesStoreOneReceipt` |
+| Eventos desordenados | `confirmationsBeforeOlderDetectionDoNotRegress`, `concurrentWorkersFoldingConfirmationsSharingOneEventAtSettleOnce` |
+| Reorganización | `reorganizationAfterSettlementAppendsOneExactReversal`, `concurrentReorganizationsReverseOnce` |
+| Pago menor o mayor | `underpaymentOverpaymentAndLateArrivalAreHeld` |
+| Expiración | `expirationRacingAnOnTimeThresholdObservationSettlesExactlyOnce` |
+| Concurrencia en la acreditación | `concurrentWorkersSettleOnceAcrossIndependentTransactions`, `settlementRacingReorganizationIngestionNeverLeavesUncompensatedCredit` |
 
-**Latest verified results** (clean checkout of `7c1abb5`, 2026-12-21):
-- Full gate passed: 716 tests (608 unit, HTTP and architecture; 108 PostgreSQL), with 0 failures or skips.
-- Coverage: 92.85 % of instructions and 81.66 % of branches.
-- OpenSpec strict validation and the OpenAPI lint passed.
-- Newman on a fresh stack: 191/191 assertions in folders 00–12 and 4/4 in folder 13.
-- Additional end-to-end checks: concurrent HTTP creation and events, a process kill with pending work, and SQL reconciliation (debits equal credits, no duplicate settlement, ledger balance equal to the API balance, every notification delivered once by ID).
+### Integración continua y calidad del código
+**CI.** `.github/workflows/ci.yaml` es un workflow de GitHub Actions sobre `ubuntu-24.04`, con acciones fijadas por SHA, permisos de solo lectura y sin credenciales persistidas. Hace lo siguiente:
+1. Verifica que solo se versionan los Markdown permitidos.
+2. Instala las herramientas npm fijadas, sin scripts de ciclo de vida.
+3. Valida OpenSpec y OpenAPI.
+4. Ejecuta el gate completo, con Docker disponible para Testcontainers.
+5. Publica los informes de pruebas, Checkstyle y cobertura.
+
+**Cómo se asegura la calidad:**
+- **Especificación primero.** Cada cambio de comportamiento se especifica en OpenSpec, validado en modo estricto, antes que el código.
+- **Reglas automáticas:**
+  - Checkstyle: tipos explícitos sin `var`, sin inyección por campo, sin `@Data` ni `@Setter`, complejidad ciclomática de 10 como máximo;
+  - `verifyQualityRules`, que demuestra que esas reglas rechazan ejemplos incorrectos;
+  - formato con google-java-format;
+  - ArchUnit y `validateStructure` para los límites de la arquitectura.
+- **Pruebas sobre lo real:** PostgreSQL real (nunca H2), MockMvc con la configuración JSON real y cobertura combinada con JaCoCo.
+- **Base de datos como última defensa.** Las restricciones de PostgreSQL convierten un error financiero en un commit fallido.
+- **Dependencias bloqueadas por módulo** y revisadas con Trivy.
+- **Revisión humana** de cada fase y verificación final desde un checkout limpio.
+
+### Resultados verificados
+Checkout limpio del commit de este README, 2026-12-21:
+- **Gate completo:** correcto, con 717 pruebas (609 unitarias, HTTP y de arquitectura, y 108 contra PostgreSQL) y 0 fallos u omitidas.
+- **Cobertura:** 92,85 % de instrucciones y 81,66 % de ramas.
+- **Contratos:** OpenSpec estricto y lint de OpenAPI, correctos.
+- **Newman** en un stack nuevo: 191/191 aserciones en las carpetas 00–12 y 4/4 en la 13.
+- **Aceptación final previa:** creación y eventos concurrentes por HTTP, caída forzada del proceso con trabajo pendiente y conciliación SQL. Esta última comprobó que los débitos igualan a los créditos, que no hay liquidaciones duplicadas, que el saldo del ledger coincide con el de la API y que cada notificación se entregó una vez.
 
 ---
 
-## 8. Design decisions, assumptions and limitations
+## 8. Decisiones, alcance y consideraciones
 
-### Decisions
-| Decision | Why | Trade-off |
+### Decisiones de diseño y compromisos técnicos
+| Decisión | Por qué | Compromiso |
 |---|---|---|
-| **Hexagonal architecture** | Financial rules are plain Java, tested without Spring; a real custody provider replaces only one adapter | More types and explicit wiring |
-| **Persistent idempotency** | Stored fingerprints and exact reply bytes make retries return identical results; custody events deduplicate by ID and bytes | Keys and receipts need a future retention policy |
-| **Double-entry ledger** | Every balance is explainable from immutable rows; corrections are new entries | Balance reads aggregate postings (bounded by a covering index) |
-| **Transactional inbox and outbox** | Fast provider replies, crash safety and multi-instance workers with PostgreSQL alone, no broker | Polling latency (1 s) and a configured throughput ceiling |
-| **Pessimistic locking in a fixed order** | Serializes each order, so settlement always sees a concurrent reorg; unique indexes are the last defence | A single hot order cannot be processed in parallel |
-| **HMAC over raw bytes** | Verified before parsing with a constant-time comparison; secrets only from the environment, never logged | No signed timestamp: a captured body can be replayed, but replays are idempotent |
-| **Bounded retries and leases** | Every retry stops at 8 attempts with capped backoff; fencing tokens stop stale workers; exhausted work needs an audited redrive | No circuit breaker |
-| **Database role separation** | The application role cannot disable ledger triggers or rewrite history | Operations need the owner role |
+| **Arquitectura hexagonal** | Las reglas financieras son Java puro, probado sin Spring; un proveedor real solo sustituye un adaptador | Más tipos y cableado explícito |
+| **Idempotencia persistente** | Guardar la huella de la petición y la respuesta exacta hace que un reintento devuelva lo mismo; los eventos se deduplican por `event_id` y bytes | Claves y recibos necesitan una política de retención futura |
+| **Ledger de partida doble** | Todo saldo se explica con filas inmutables; las correcciones son asientos nuevos | Consultar el saldo suma apuntes (acotado por un índice de cobertura) |
+| **Inbox y outbox transaccionales** | Respuesta rápida al proveedor, tolerancia a caídas y varios workers solo con PostgreSQL, sin broker | Latencia de sondeo (1 s) y un techo de rendimiento configurado |
+| **Asignación síncrona en la creación** | El comercio recibe la dirección en la misma respuesta, como pide el contrato | La creación depende de la disponibilidad del proveedor; si falla, responde `503` y un worker reintenta |
+| **Bloqueo pesimista en orden fijo** | Serializa cada orden, así la liquidación siempre ve una reorganización concurrente; los índices únicos son la última defensa | Una misma orden no se procesa en paralelo |
+| **HMAC sobre bytes exactos, sin fecha firmada** | Se verifica antes de interpretar, en tiempo constante; secretos solo desde el entorno, nunca en logs | Un cuerpo capturado puede reenviarse; la idempotencia lo hace inocuo |
+| **Reintentos acotados y leases** | Todo reintento para a los 8 intentos con backoff acotado; los fencing tokens frenan a workers atrasados; lo agotado requiere un redrive auditado | Sin circuit breaker |
+| **Separación de roles de base de datos** | El rol de la aplicación no puede desactivar triggers del ledger ni reescribir historial | Las operaciones manuales necesitan el rol propietario |
+| **Varias transferencias a una dirección** | Nunca se suman ni se acreditan parcialmente; la segunda transferencia retiene la orden y una liquidación válida se conserva | Requiere revisión manual |
 
-Framework capabilities are reused wherever they exist (Bean Validation, Jackson, `RestClient`, `TransactionTemplate`, Spring scheduling, `javax.crypto.Mac`). Only the SSRF-safe DNS resolver and a strict JSON text check are custom, because the frameworks do not provide them.
+Se reutilizan las capacidades del framework siempre que existen: Bean Validation, Jackson, `RestClient`, `TransactionTemplate`, el scheduling de Spring y `javax.crypto.Mac`. Solo son propios el resolvedor DNS que impide SSRF y una validación estricta del texto JSON, porque el framework no los ofrece.
 
-### Assumptions
-- The custody provider is trusted for the facts it signs. The simulator derives addresses deterministically from the order ID.
-- Ethereum and Polygon are EVM networks, so a transfer is identified by `(network, tx_hash, log_index)`; non-EVM networks need a new identity model.
-- Merchants are preconfigured and not authenticated (out of scope): `merchant_id` is not authorization. Deploy only in a private evaluation environment.
-- Confirmation thresholds (Ethereum 12, Polygon 128) are risk policy, not finality, which is why reorgs are handled even after settlement.
+### Supuestos
+- **Proveedor de custodia.** Es de confianza respecto de los datos que firma. El simulador deriva las direcciones de forma determinista a partir del ID de la orden.
+- **Redes EVM.** Ethereum y Polygon son redes EVM: una transferencia se identifica por `(network, tx_hash, log_index)`. Stellar, que el enunciado cita como ejemplo, necesitaría otro modelo de identidad y no está incluida.
+- **Finalidad.** Los umbrales de confirmaciones (Ethereum 12, Polygon 128) son una política de riesgo, no una finalidad garantizada; por eso las reorganizaciones se gestionan incluso después de liquidar.
+- **Comercios.** Están preconfigurados, y su alta queda fuera de la API.
 
-### Limitations
-- A reorganized transfer identity is terminal; re-inclusion of the same transaction is not modeled. Held orders require manual resolution, and there is no refund workflow.
-- Webhooks are delivered at least once; merchants must deduplicate and verify signatures. The demo receiver's control endpoint is unauthenticated.
-- Inbox and outbox tables have no retention policy yet, and metric gauges count pending rows on each scrape.
-- Not built (optional): an on-chain reader, a message broker, a circuit breaker.
-- **Dependency advisories.** A local Trivy scan led to patch upgrades (Jackson 2.21.7, Tomcat 10.1.59, PostgreSQL JDBC 42.7.12). The JAR still has 2 critical, 2 high and 3 medium advisories:
-  - HttpClient 5.5 and HttpCore 5.3; the fix needs a minor upgrade. The client uses HTTP/1.1, limits response headers, never reads bodies and disables decompression.
-  - Spring Framework 6.2 (XsltView, server-sent events, view rendering), fixed only in Framework 7. This JSON-only service does not use those features.
-  - A Log4j API encoding issue, which does not apply because logging uses Logback.
-- **CI.** `.github/workflows/ci.yaml` runs the full gate on GitHub Actions; the results above were produced locally from a clean checkout.
+### Fuera del alcance
+- **Excluido por el enunciado:**
+  - autenticación y autorización de usuarios finales;
+  - custodia de llaves privadas, firma o difusión de transacciones;
+  - integración real con un proveedor de custodia (se simula con un adaptador);
+  - conversión a fiat, payouts e interfaces gráficas.
+- **Valor agregado opcional no implementado:**
+  - adaptador de lectura on-chain con web3j;
+  - procesamiento con Kafka o RabbitMQ;
+  - circuit breaker.
 
-**Production path (proposed, not implemented):** gate and image scan on every pull request; build and sign one image per commit; secrets from a secret manager; migrations first, with expand/contract changes; rolling deployment with readiness on `/actuator/health` (workers already coordinate across instances); alerts on exhausted or quarantined work; roll back the application only.
+  Sí se entregan Docker Compose, reintentos y timeouts.
 
-### Performance
-Single local runs on an Apple M4 Max with Docker Desktop (14 CPUs, 7.65 GiB), Compose defaults and the load client on the same host. They do not demonstrate production capacity.
+### Consideraciones para producción
+No hay defectos conocidos abiertos: los tres que encontró la prueba de aceptación final se corrigieron con pruebas de regresión. Lo siguiente debe resolverse antes de operar con dinero real.
 
-| Operation (1000 orders, 16 clients) | Throughput | p95 |
+**Seguridad:**
+- **La API no autentica a los comercios:** `merchant_id` no es autorización. Es coherente con el enunciado, pero en producción es imprescindible. Mientras tanto, despliégalo solo en un entorno de evaluación privado.
+- **Firma de custodia:**
+  - no tiene fecha firmada;
+  - usa un único secreto compartido, que se rota reiniciando;
+  - el transporte debe ir por TLS.
+- **Advisories pendientes en Spring Framework 6.2.19.** Ninguna versión 6.2 las corrige; solo Spring Framework 7 (Spring Boot 4), una migración mayor que no se hizo. El servicio no cumple sus condiciones de explotación, y una regla de arquitectura hace fallar la build si se introducen las APIs afectadas.
+
+  | CVE | Severidad | Condición de explotación |
+  |---|---|---|
+  | CVE-2026-47884 | Crítica | Usar `XsltView` con una ruta que renderice vistas |
+  | CVE-2026-47890 | Crítica | Server-Sent Events con fragmentos de vista |
+  | CVE-2026-59281 | Media | Renderizar en HTML los errores de validación con escape activado |
+
+  HttpClient, HttpCore y Log4j API ya están en versiones corregidas.
+- **Herramientas de build.** Checkstyle y Spotless traen versiones de Guava, plexus-utils y commons-lang3 con advisories conocidas. No forman parte del artefacto desplegado.
+- **Receptor de demo.** Su endpoint de control no tiene autenticación; es solo para simulación local.
+
+**Operación:**
+- **Órdenes retenidas.** No hay herramienta para resolver órdenes `ON_HOLD` ni flujo de devolución: la revisión del operador ocurre fuera del servicio.
+- **Reorganizaciones.** Si una transacción revertida se vuelve a incluir en la cadena, no se modela: la identidad revertida queda terminal.
+- **Retención.** El inbox, el outbox y las claves de idempotencia no tienen política de retención.
+- **Métricas.** Las métricas de pendientes cuentan filas en cada consulta.
+
+**Escalabilidad:**
+- **Techo configurado.** El rendimiento de los workers está limitado por configuración (lotes de 20 por segundo).
+- **Órdenes calientes.** Una orden con mucho tráfico se serializa en su bloqueo de fila.
+- **Varias instancias.** Los workers están diseñados para coordinarse entre instancias, pero solo se ha probado con workers concurrentes en las pruebas de integración, no con varias instancias desplegadas.
+
+**Despliegue propuesto (no implementado):**
+1. Gate y escaneo de imagen en cada pull request.
+2. Una imagen firmada por commit.
+3. Secretos desde un gestor de secretos.
+4. Migraciones primero, con cambios expand/contract.
+5. Despliegue gradual con readiness en `/actuator/health`.
+6. Alertas sobre trabajo agotado o en cuarentena.
+7. Rollback solo de la aplicación.
+
+### Rendimiento medido
+Son ejecuciones únicas en local: Apple M4 Max con Docker Desktop (14 CPU, 7,65 GiB), configuración por defecto de Compose y el cliente de carga en la misma máquina. No demuestran la capacidad en producción.
+
+| Operación (1000 órdenes, 16 clientes) | Rendimiento | p95 |
 |---|---:|---:|
-| Create pay-in with address allocation | 928 req/s | 29.9 ms |
-| Reads (detail, transfers, history) | 4107 req/s | 6.7 ms |
-| Ingest custody events | 2279–2784 req/s | 8.9–11.0 ms |
-| Balance query | 4159 req/s | 6.2 ms |
+| Crear pay-in con asignación de dirección | 928 req/s | 29,9 ms |
+| Lecturas (detalle, transferencias, historial) | 4107 req/s | 6,7 ms |
+| Recepción de eventos de custodia | 2279–2784 req/s | 8,9–11,0 ms |
+| Consulta de saldo | 4159 req/s | 6,2 ms |
 
-All 1000 orders settled exactly once, with 0 deadlocks and 0 error logs. The background drain took 53.4 s for settlements (about 19/s) and 155 s for 5100 notifications (about 33/s); both rates are capped by configuration (batches of 20 per second), not by CPU. `EXPLAIN ANALYZE` with about 21,000 orders kept lookups, pages, claims and the balance between 0.005 ms and 1.3 ms, after the outbox claim was split into two index-driven queries (15 ms before).
+- **Liquidación.** Las 1000 órdenes se liquidaron exactamente una vez, con 0 deadlocks y 0 logs de error.
+- **Procesamiento en segundo plano.** Tardó 53,4 s en liquidar (unas 19 por segundo) y 155 s en entregar 5100 notificaciones (unas 33 por segundo). Ambos ritmos los limita la configuración, no la CPU.
+- **`EXPLAIN ANALYZE`.** Con unas 21 000 órdenes, búsquedas, páginas, reclamos de trabajo y saldo quedaron entre 0,005 ms y 1,3 ms, después de dividir el reclamo del outbox en dos consultas por índice (antes tardaba 15 ms).
 
-### Further reading
-- [`openspec/changes/stablecoin-payins`](openspec/changes/stablecoin-payins): proposal, design decisions, requirements per capability and tasks.
-- [`api/openapi.yaml`](api/openapi.yaml): the wire contract.
-- [`AGENTS.md`](AGENTS.md): the engineering rules the AI agent followed. [`AI-USAGE.md`](AI-USAGE.md): how AI assistance was used and validated.
+### Más información
+- [`openspec/changes/stablecoin-payins`](openspec/changes/stablecoin-payins): propuesta, decisiones de diseño, requisitos por capacidad y tareas.
+- [`api/openapi.yaml`](api/openapi.yaml): contrato HTTP.
+- [`AGENTS.md`](AGENTS.md): reglas de ingeniería que siguió el agente de IA. [`AI-USAGE.md`](AI-USAGE.md): cómo se usó y se validó la asistencia de IA.
 
-**License.** None selected; all rights reserved by the owner.
+**Licencia.** No se ha elegido ninguna; todos los derechos reservados por el propietario.

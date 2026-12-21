@@ -24,6 +24,7 @@ The summary below covers what the agent generated, what was corrected and how ea
 | 9 Delivery | Onboarding README, Postman and Newman runner, dependency patch releases, structured log fields | Clean-checkout verification (see README) |
 | 10 Structure | Responsibility packages in every module, `persistence` module rename, custody HMAC moved into a scoped `RequestBodyAdvice`, centralized JSON naming, Lombok constructors, per-operation use cases, integration tests under `src/test` by tag, egress decompression disabled | 699 tests; golden payload bytes; ArchUnit package rules; clean checkout; Newman |
 | Acceptance remediation | Independent end-to-end acceptance run over HTTP and SQL; fixes for its three findings: equal-time confirmations, worker failure logging, immutability messages (migration `V7`) | 716 tests; findings reproduced on the previous version and resolved after upgrading the same database; Newman |
+| Pre-submission review | Dependency advisory review with compatible HttpClient, HttpCore and Log4j API upgrades; an architecture rule against server-rendered views and event streams; README corrected against the code and rewritten in Spanish; compliance check against the assessment | Trivy rescan of the application JAR (7 advisories down to 3); 717 tests; architecture rule probed with a violating class; clean checkout; Newman |
 
 ## What was corrected
 These are mistakes made by the agent or found in its output, all corrected forward without rewriting history:
@@ -43,6 +44,9 @@ These are mistakes made by the agent or found in its output, all corrected forwa
   - The two `usecase` and `custody-simulator` lockfiles had never locked their classpaths. This was found while adding Lombok and fixed in its own commit.
   - A JSON error handler that the new binding made unreachable was found through coverage and removed.
   - The regression test for the HttpClient advisory could not reproduce the leak through the sender. The design records that the change is defense in depth, not a reproduced bug.
+- **Pre-submission review.**
+  - The README misdescribed three behaviors. It said HTTP threads only store data, but creation calls the custody provider synchronously. It showed held orders returning to `AWAITING_PAYMENT`, but they return to `ON_HOLD` in the same transaction. And it implied a resolution mechanism for held orders that does not exist. All three were corrected against the code.
+  - A first lockfile regeneration also locked unrelated build-tool classpaths, and a manual correction then left one partially locked. The locked gate caught both, and the final lockfiles change only the upgraded artifacts.
 - **Acceptance findings.** The final end-to-end run, by the agent, found three issues that earlier tests had not:
   - confirmation updates sharing one `event_at` with different counts held valid payments as conflicting (the earlier specified rule, now replaced);
   - transient worker failures were logged as unexpected errors;
@@ -58,12 +62,13 @@ The owner decided the following:
 - The conservative multiple-transfer policy that preserves valid settled credit.
 - Atomic awaiting-to-expired history after an uncredited reorganization past the deadline.
 - Least-privilege deployment.
-- Patch-level dependency updates, with no minor or major upgrade without separate evaluation.
+- Patch-level dependency updates, with no minor or major upgrade without separate evaluation; at the pre-submission review, compatible minor upgrades of HttpClient, HttpCore and Log4j API, but no move to Spring Boot 4.
+- A Spanish README for reviewers.
 - The Phase 10 structural refactoring, including adopting Lombok for constructor generation.
 - Resolving the acceptance findings, including replacing the equal-time quarantine rule.
 - Publishing this log, the sanitized instructions and the Postman deliverables.
 
 ## Limits of this disclosure
-- No hosted CI run is claimed until GitHub Actions has actually run.
+- No hosted CI result is claimed: the workflow's runs on GitHub were not inspected by the agent.
 - Performance figures are single local runs, not production capacity.
 - AI review supplemented, but did not replace, owner review.
