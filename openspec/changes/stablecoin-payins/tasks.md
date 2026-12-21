@@ -58,4 +58,4 @@
 - [x] 11.1 Keep the highest confirmation count for matching observations that share one event_at, with unit, PostgreSQL and Newman regression tests.
 - [x] 11.2 Log transient worker failures at WARN through the scheduler error handler and prove rollback, continued scheduling and lease recovery deterministically.
 - [x] 11.3 Name the protected ledger, custody inbox and outbox records in immutability errors through migration V7.
-- [ ] 11.4 Run the full regression from a clean checkout, reproduce the acceptance findings and synchronize README and AI usage log.
+- [x] 11.4 Run the full regression from a clean checkout, reproduce the acceptance findings and synchronize README and AI usage log.
