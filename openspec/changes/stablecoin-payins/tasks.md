@@ -67,3 +67,6 @@
 - [x] 13.1 Split the Postman deliverables into a manual API collection covering every OpenAPI operation with grounded descriptions and recorded examples, and independent business-flow scenarios with per-scenario balance baselines, generated identifiers and bounded polling; keep every previous assertion; no business behavior change.
 - [x] 13.2 Document both collections, the runner and a first-time walkthrough in the README.
 - [x] 13.3 Verify OpenAPI coverage, individual scenario runs and the complete Newman run from a clean checkout.
+## 14. Mixed custody simulation — dependent on 13
+- [x] 14.1 Add the MIXED simulator mode with one derived behavior per pay-in and unchanged destinations, covered by unit tests.
+- [x] 14.2 Document the mode in the README and verify the full gate, Newman in SUCCESS mode and a local MIXED run.

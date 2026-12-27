@@ -23,6 +23,9 @@ class DeterministicCustodyProviderTest {
   private static final UUID PAY_IN_ID = UUID.fromString("22222222-2222-4222-8222-222222222222");
   private static final UUID OTHER_PAY_IN_ID =
       UUID.fromString("33333333-3333-4333-8333-333333333333");
+  private static final UUID MIXED_PERMANENT_ID = new UUID(0, 1);
+  private static final UUID MIXED_SUCCESS_ID = new UUID(0, 2);
+  private static final UUID MIXED_TEMPORARY_ID = new UUID(0, 3);
   private static final AssetDeployment USDC_ETHEREUM =
       deployment(
           "00000000-0000-4000-8000-000000000001",
@@ -135,6 +138,57 @@ class DeterministicCustodyProviderTest {
         .isEqualTo(original);
   }
 
+  @Test
+  void mixedModeAllocatesTheSameDestinationAsSuccessMode() {
+    DeterministicCustodyProvider mixed = new DeterministicCustodyProvider(Mode.MIXED);
+    AddressAllocation expected = successfulAllocation(MIXED_SUCCESS_ID);
+
+    assertThat(mixed.allocateDepositAddress(MIXED_SUCCESS_ID, MERCHANT_ID, USDC_ETHEREUM))
+        .isEqualTo(expected);
+    assertThat(mixed.allocateDepositAddress(MIXED_SUCCESS_ID, MERCHANT_ID, USDC_ETHEREUM))
+        .isEqualTo(expected);
+  }
+
+  @Test
+  void mixedModeRecoversATemporaryFailureOnTheNextRequest() {
+    DeterministicCustodyProvider mixed = new DeterministicCustodyProvider(Mode.MIXED);
+
+    assertThat(mixed.allocateDepositAddress(MIXED_TEMPORARY_ID, MERCHANT_ID, USDC_ETHEREUM))
+        .isEqualTo(new AddressAllocation.RetryableFailure());
+    assertThat(mixed.allocateDepositAddress(MIXED_TEMPORARY_ID, MERCHANT_ID, USDC_ETHEREUM))
+        .isEqualTo(successfulAllocation(MIXED_TEMPORARY_ID));
+  }
+
+  @Test
+  void mixedModeRepeatsAPermanentFailure() {
+    DeterministicCustodyProvider mixed = new DeterministicCustodyProvider(Mode.MIXED);
+
+    assertThat(mixed.allocateDepositAddress(MIXED_PERMANENT_ID, MERCHANT_ID, USDC_ETHEREUM))
+        .isEqualTo(new AddressAllocation.PermanentFailure());
+    assertThat(mixed.allocateDepositAddress(MIXED_PERMANENT_ID, MERCHANT_ID, USDC_ETHEREUM))
+        .isEqualTo(new AddressAllocation.PermanentFailure());
+  }
+
+  @Test
+  void mixedModeKeepsFailuresNearTheirDocumentedShare() {
+    DeterministicCustodyProvider mixed = new DeterministicCustodyProvider(Mode.MIXED);
+    int temporary = 0;
+    int permanent = 0;
+    for (int index = 1; index <= 1000; index++) {
+      AddressAllocation result =
+          mixed.allocateDepositAddress(new UUID(0, index), MERCHANT_ID, USDC_ETHEREUM);
+      if (result instanceof AddressAllocation.RetryableFailure) {
+        temporary++;
+      }
+      if (result instanceof AddressAllocation.PermanentFailure) {
+        permanent++;
+      }
+    }
+
+    assertThat(temporary).isBetween(70, 130);
+    assertThat(permanent).isBetween(70, 130);
+  }
+
   @ParameterizedTest
   @EnumSource(Mode.class)
   void rejectsMissingRequestContextInEveryMode(Mode mode) {
@@ -151,6 +205,11 @@ class DeterministicCustodyProviderTest {
   @Test
   void rejectsMissingOperatorMode() {
     assertThatNullPointerException().isThrownBy(() -> new DeterministicCustodyProvider(null));
+  }
+
+  private static AddressAllocation successfulAllocation(UUID payInId) {
+    return new DeterministicCustodyProvider(Mode.SUCCESS)
+        .allocateDepositAddress(payInId, MERCHANT_ID, USDC_ETHEREUM);
   }
 
   private static List<AssetDeployment> supportedDeployments() {

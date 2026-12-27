@@ -166,7 +166,7 @@ cp .env.example .env
 | `CUSTODY_WEBHOOK_SECRET` | Al menos 32 bytes aleatorios; lo comparte el proveedor de custodia |
 | `TUMIPAY_MERCHANT_DEMO_WEBHOOK_SECRET` | Al menos 32 bytes aleatorios; clave con la que se firman los webhooks del comercio de demo |
 | `WEBHOOK_ALLOWED_HOSTS` | Hosts exactos aceptados en `webhook_url`, separados por comas, por ejemplo `merchant.example.com` |
-| `CUSTODY_SIMULATOR_MODE` | `SUCCESS` (por defecto), `TEMPORARY_FAILURE` o `PERMANENT_FAILURE` |
+| `CUSTODY_SIMULATOR_MODE` | `SUCCESS` (por defecto), `TEMPORARY_FAILURE`, `PERMANENT_FAILURE` o `MIXED`. `MIXED` es para demos: cerca del 80 % de los pay-ins recibe dirección, el 10 % falla una vez y se recupera, y el 10 % falla definitivamente. Newman requiere `SUCCESS` |
 | `NOTIFICATION_EGRESS_MODE`, `MERCHANT_RECEIVER_URL` | `PUBLIC` para comercios HTTPS reales; para la demo local, `SIMULATION` y `http://merchant-receiver:8090/notifications` |
 
 `openssl rand -base64 48` genera una contraseña o un secreto adecuados. Las contraseñas de base de datos solo se aplican al crear el volumen por primera vez.

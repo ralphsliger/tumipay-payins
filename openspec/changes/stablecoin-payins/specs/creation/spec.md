@@ -48,6 +48,14 @@ CustodyProvider SHALL be a pure output contract accepting stable pay_in_id reque
 #### Scenario: Expiration during allocation
 - **WHEN** allocation completes after the order has expired
 - **THEN** the address attaches for reconciliation without resetting expiry, and any successful creation response truthfully indicates EXPIRED and instructions not to pay.
+### Requirement: Selectable simulated custody behavior
+The simulated adapter SHALL answer according to an operator-selected mode: SUCCESS (default), TEMPORARY_FAILURE, PERMANENT_FAILURE or MIXED. MIXED SHALL derive one behavior per pay-in and network from its identity: approximately 80% allocate, 10% fail once and then allocate, and 10% fail permanently. The mode SHALL never change the destination of a pay-in.
+#### Scenario: Mixed demonstration
+- **WHEN** the simulator runs in MIXED mode and several pay-ins are created
+- **THEN** each pay-in follows one derived behavior, transient ones recover through ordinary allocation retries and every allocated destination equals the one SUCCESS returns.
+#### Scenario: Restart during a simulated transient failure
+- **WHEN** the application restarts after a MIXED transient failure and before its retry
+- **THEN** the next request may fail transiently once more and the following one allocates the same destination.
 ### Requirement: Observable bounded allocation recovery
 Address allocation SHALL use bounded attempts and leases. Exhaustion SHALL persist RETRY_EXHAUSTED with lifetime/cycle attempts and safe failure evidence, without marking the pay-in FAILED. Ordinary retries SHALL not reset the budget. An operator-only audited redrive SHALL preserve pay-in/key/provider identity and history while advancing fencing and resetting only the cycle budget.
 #### Scenario: Provider outage exhausts recovery
