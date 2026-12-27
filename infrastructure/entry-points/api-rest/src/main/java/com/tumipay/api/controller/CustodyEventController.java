@@ -2,6 +2,7 @@ package com.tumipay.api.controller;
 
 import com.tumipay.api.exception.ProviderEventConflict;
 import com.tumipay.api.mapper.CustodyEventRequestMapper;
+import com.tumipay.api.mapper.CustodyEventResponseMapper;
 import com.tumipay.api.request.CustodyEventRequest;
 import com.tumipay.api.response.CustodyEventReceiptResponse;
 import com.tumipay.api.response.Envelope;
@@ -43,12 +44,7 @@ public final class CustodyEventController {
       throw new ProviderEventConflict();
     }
     return ResponseEntity.status(HttpStatus.ACCEPTED)
-        .body(
-            Envelope.success(
-                new CustodyEventReceiptResponse(
-                    receipt.receiptId().toString(),
-                    receipt.eventId(),
-                    receipt.acceptedAt().toString())));
+        .body(CustodyEventResponseMapper.receipt(receipt));
   }
 
   private static void logReceipt(CustodyReceipt receipt, TransferIdentity transfer) {

@@ -19,7 +19,7 @@ public final class CorrelationIdFilter extends OncePerRequestFilter {
 
   public static final String CORRELATION_HEADER = "X-Correlation-Id";
   static final String LOG_KEY = "correlation_id";
-  private static final String CORRELATION_ATTRIBUTE =
+  public static final String CORRELATION_ATTRIBUTE =
       "com.tumipay.api.filter.CorrelationIdFilter.correlation";
   private static final Pattern SAFE_CORRELATION = Pattern.compile("[A-Za-z0-9._:-]{1,64}");
 

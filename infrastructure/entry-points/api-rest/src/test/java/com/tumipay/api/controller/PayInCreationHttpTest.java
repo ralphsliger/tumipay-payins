@@ -18,11 +18,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tumipay.api.exception.ApiExceptionHandler;
+import com.tumipay.api.filter.CorrelationIdFilter;
 import com.tumipay.api.fixture.CapturedLogs;
 import com.tumipay.api.fixture.PayInHttpFixture;
 import com.tumipay.api.fixture.StrictJson;
 import com.tumipay.api.response.CreationReplies;
 import com.tumipay.api.response.CreationReply;
+import com.tumipay.api.validation.DeclaredQueryInterceptor;
 import com.tumipay.model.asset.gateways.AssetRegistry;
 import com.tumipay.model.creation.AllocationClaim;
 import com.tumipay.model.creation.CreationOutcome;
@@ -82,6 +84,8 @@ class PayInCreationHttpTest {
                     creation, new QueryPayInUseCase(mock(PayInReadStore.class)), replies))
             .setControllerAdvice(new ApiExceptionHandler())
             .setMessageConverters(StrictJson.converters())
+            .addFilters(new CorrelationIdFilter())
+            .addInterceptors(new DeclaredQueryInterceptor())
             .build();
   }
 
@@ -330,6 +334,18 @@ class PayInCreationHttpTest {
     mvc.perform(
             post(URL).contentType("application/json").header("Idempotency-Key", key).content(BODY))
         .andExpect(status().isBadRequest());
+    verifyNoInteractions(store);
+  }
+
+  @Test
+  void rejectsQueryParametersBeforeCreatingAnything() throws Exception {
+    MvcResult result =
+        mvc.perform(request(BODY).queryParam("limit", "1"))
+            .andExpect(status().isBadRequest())
+            .andReturn();
+
+    assertThat(result.getResponse().getContentAsString())
+        .contains("\"response_code\":\"100\"", "\"fields\":[\"query\"]");
     verifyNoInteractions(store);
   }
 

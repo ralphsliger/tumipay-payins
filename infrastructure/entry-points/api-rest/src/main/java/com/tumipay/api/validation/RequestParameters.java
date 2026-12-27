@@ -1,9 +1,6 @@
 package com.tumipay.api.validation;
 
 import com.tumipay.model.exception.ApplicationProblem;
-import jakarta.servlet.http.HttpServletRequest;
-import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -41,13 +38,5 @@ public final class RequestParameters {
       throw ApplicationProblem.invalid("asset_code");
     }
     return value;
-  }
-
-  public static void query(HttpServletRequest request, Set<String> permitted) {
-    for (Map.Entry<String, String[]> entry : request.getParameterMap().entrySet()) {
-      if (!permitted.contains(entry.getKey()) || entry.getValue().length != 1) {
-        throw ApplicationProblem.invalid("query");
-      }
-    }
   }
 }

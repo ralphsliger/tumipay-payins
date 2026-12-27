@@ -11,6 +11,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tumipay.api.exception.ApiExceptionHandler;
 import com.tumipay.api.fixture.StrictJson;
+import com.tumipay.api.validation.DeclaredQueryInterceptor;
 import com.tumipay.model.asset.gateways.AssetRegistry;
 import com.tumipay.model.exception.ApplicationProblem;
 import com.tumipay.model.ledger.BalanceByPrecision;
@@ -47,6 +48,7 @@ class MerchantBalanceHttpTest {
                     new QueryMerchantBalanceUseCase(merchants, assets, journal)))
             .setControllerAdvice(new ApiExceptionHandler())
             .setMessageConverters(StrictJson.converters())
+            .addInterceptors(new DeclaredQueryInterceptor())
             .build();
   }
 

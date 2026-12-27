@@ -20,6 +20,7 @@ import com.tumipay.api.fixture.PayInHttpFixture;
 import com.tumipay.api.fixture.StrictJson;
 import com.tumipay.api.mapper.PayInCursorCodec;
 import com.tumipay.api.response.CreationReplies;
+import com.tumipay.api.validation.DeclaredQueryInterceptor;
 import com.tumipay.model.exception.ApplicationProblem;
 import com.tumipay.model.exception.DomainRuleViolation;
 import com.tumipay.model.payin.gateways.PayInReadStore;
@@ -55,6 +56,7 @@ class PayInQueryHttpTest {
             .setControllerAdvice(new ApiExceptionHandler())
             .setMessageConverters(StrictJson.converters())
             .addFilters(new CorrelationIdFilter())
+            .addInterceptors(new DeclaredQueryInterceptor())
             .build();
   }
 
