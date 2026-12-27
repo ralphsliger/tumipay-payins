@@ -1,0 +1,2134 @@
+{
+  "info": {
+    "_postman_id": "4c8e2b1a-7d5f-4e93-b0a6-1f2e3d4c5b69",
+    "name": "TumiPay - API Manual",
+    "description": "**Propósito.** Exploración manual de cada endpoint de la API de TumiPay pay-ins (los definidos en `api/openapi.yaml`, más Actuator y el receptor de demostración). Cada petición documenta su propósito de negocio, el flujo interno Controller → Use Case → Domain → Driven Adapter → Base de datos, las tablas que toca, la transacción, las transiciones, el efecto financiero y los errores.\n\n**Cómo usarla.**\n\n1. Importa esta colección y el entorno `postman/local-synthetic.postman_environment.json`.\n2. En el entorno, pon en `custody_webhook_secret` el valor de `CUSTODY_WEBHOOK_SECRET` de tu `.env` (no lo guardes en Git).\n3. Envía 1.1 y continúa en orden. El recorrido guiado de 10 pasos está en la sección 7 del README.\n\n**Relación con la otra colección.** Esta colección sirve para explorar. *TumiPay - Business Flows E2E* valida los flujos completos con aserciones y esperas.\n\n**Datos.** Solo datos sintéticos; sin credenciales reales.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "if (!pm.request.url.getPath().endsWith('/custody/events') || !pm.request.body || !pm.request.body.raw) { return; }",
+          "const hmac = require('crypto-js');",
+          "const secret = pm.environment.get('custody_webhook_secret');",
+          "if (!secret || secret.length < 32) { throw new Error('Configura custody_webhook_secret en el entorno con el mismo valor que CUSTODY_WEBHOOK_SECRET (al menos 32 bytes)'); }",
+          "let body;",
+          "if (pm.request.headers.has('X-Raw-Replay')) {",
+          "  body = pm.variables.replaceIn(pm.request.body.raw);",
+          "  pm.request.headers.remove('X-Raw-Replay');",
+          "} else {",
+          "  const event = JSON.parse(pm.variables.replaceIn(pm.request.body.raw.replace('{{event_at}}', 'PENDING')));",
+          "  const observedBefore = pm.request.headers.get('X-Observed-Before');",
+          "  pm.request.headers.remove('X-Observed-Before');",
+          "  event.event_at = observedBefore",
+          "    ? new Date(Date.parse(pm.collectionVariables.get(observedBefore)) - 1).toISOString()",
+          "    : new Date(Math.max(Date.now(), Date.parse(event.occurred_at) + 1)).toISOString();",
+          "  body = JSON.stringify(event);",
+          "}",
+          "pm.request.body.raw = body;",
+          "const signature = pm.request.headers.has('X-Invalid-Signature') ? 'sha256=' + '0'.repeat(64) : 'sha256=' + hmac.HmacSHA256(body, secret).toString(hmac.enc.Hex);",
+          "pm.request.headers.remove('X-Invalid-Signature');",
+          "pm.request.headers.upsert({ key: 'X-Custody-Signature', value: signature });"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "event_at",
+      "value": ""
+    },
+    {
+      "key": "poll_tries",
+      "value": "0"
+    }
+  ],
+  "item": [
+    {
+      "id": "ef1ee836-e994-5052-88e3-6ee4daec9431",
+      "name": "1. Pay-ins: creación",
+      "description": "Crear órdenes de cobro y ver cada rechazo de la creación. Ejecuta primero 1.1: guarda `manual_id`, `manual_address` y `manual_tx` para el resto de la colección.",
+      "item": [
+        {
+          "id": "8cfd3406-f379-5e2a-be00-e747e39347c3",
+          "name": "1.1 Crear pay-in de 100 USDC",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{manual_key}}"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/pay-ins",
+            "description": "**Propósito de negocio.** Crear una orden de cobro en stablecoin para un merchant y obtener la dirección de depósito a la que el pagador debe enviar el importe exacto.\n\n**Cuándo y por qué se usa.** Cuando el merchant inicia un cobro. Reintentar con la misma `Idempotency-Key` y el mismo cuerpo es seguro: devuelve la misma respuesta.\n\n**Entrada.**\n\n- Cabecera `Idempotency-Key` obligatoria, `[A-Za-z0-9._:-]{1,128}`, con ámbito (merchant, clave) y retención permanente. El script previo genera una nueva en cada ejecución (`manual_key`).\n- `merchant_id`: merchant registrado (demo: `11111111-1111-4111-8111-111111111111`).\n- `client_order_id`: referencia del merchant, única por merchant.\n- `expected_amount`: entero decimal en unidades mínimas (`100000000` = 100 USDC con 6 decimales); nunca decimales.\n- `asset_code` y `network_code`: par habilitado en `asset_network` (en local: USDC y USDT en ETHEREUM y POLYGON).\n- `country_code` ISO 3166-1; `webhook_url` HTTPS con un host exacto de `WEBHOOK_ALLOWED_HOSTS`.\n- `expiration_minutes` opcional (1–1440, 30 por defecto) y `metadata` opcional.\n- `payer`: datos del pagador; se guardan aparte y nunca se devuelven ni se notifican.\n\n**Respuesta.** 201 con `pay_in_id`, estado `AWAITING_PAYMENT`, `deposit_address`, `required_confirmations`, `expires_at` e instrucciones de pago, más la cabecera `Location`. Los bytes de esta respuesta se guardan y se devuelven idénticos en cada reintento.\n\n**Flujo interno.**\n\n- `PayInController.create` rechaza parámetros de consulta y convierte el cuerpo con `CreatePayInRequestMapper` (Jackson estricto y Bean Validation).\n- `CreatePayInUseCase.execute` valida la clave y busca una reserva previa con `CreationStore.find` → `JpaCreationStore` (`api_idempotency`).\n- Si no existe, comprueba el merchant (`MerchantDirectory`), el par activo/red (`AssetRegistry.findEnabled`) y el webhook (`ExactHttpsWebhookDestinations`). Después calcula `expires_at` y construye `PayIn.create`.\n- `JpaCreationStore.reserve` inserta todo en una transacción. Ante una violación de unicidad relee la reserva ganadora (carrera idempotente) o responde 409/104.\n- `AllocateDepositAddressUseCase` toma un lease sobre `address_request` y pide la dirección a `CustodyProvider` (`DeterministicCustodyProvider` en local), fuera de cualquier transacción.\n- `JpaCreationStore.completeAllocation` bloquea la dirección y la orden, adjunta la dirección (`PayIn.attachAddress`) y guarda la respuesta definitiva.\n\n**Reglas de negocio e invariantes.** La huella normalizada del cuerpo debe coincidir con la guardada para la clave. Un `client_order_id` es único por merchant. Una dirección de depósito pertenece a una sola orden (`address_guard`). Los términos de la orden son inmutables (triggers `protect_pay_in_terms`, `protect_creation_replay`).\n\n**Tablas.**\n\n- Escribe en la reserva: `payer`, `pay_in`, `pay_in_metadata`, `api_idempotency` (PENDING), `address_request` (trabajo de asignación), `state_history` (CREATED) y `outbox_notification` (un trigger crea `notification_delivery`).\n- Escribe en la asignación: `address_guard`, `deposit_address`, `state_history` (AWAITING_PAYMENT), `outbox_notification`, `api_idempotency` (COMPLETED con la respuesta).\n- Lee: `merchant`, `asset_network`, `network`.\n\n**Transacción.** Dos transacciones cortas (reserva y asignación) con 5 s de timeout y 2 s de espera de lock. La llamada al custodio queda entre ambas y nunca dentro de una transacción.\n\n**Transiciones de estado.** CREATED → AWAITING_PAYMENT. Si el custodio falla de forma permanente: CREATED → FAILED.\n\n**Efecto financiero.** Ninguno: crear una orden no toca el libro mayor.\n\n**Procesos asíncronos y notificaciones.** Si el custodio falla de forma temporal, la API responde 503/109 con `Retry-After` y `CreationRecoveryJob` reintenta la asignación cada 5 s (hasta 8 intentos). Cada transición genera una notificación firmada al `webhook_url`, que entrega `NotificationDispatchJob`.\n\n**Errores posibles.**\n\n- 400/100: cuerpo inválido, campo desconocido, importe decimal, falta la clave o webhook no permitido.\n- 404/102: merchant inexistente.\n- 422/101: activo o red sin despliegue registrado.\n- 409/103: misma clave con otro cuerpo.\n- 409/104: `client_order_id` ya usado con otra clave.\n- 409/105: otra petición con la misma clave está asignando la dirección.\n- 503/109: custodio no disponible temporalmente (con `Retry-After`).\n- 502/110: fallo permanente del custodio.\n- 503/111: base de datos no disponible.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"merchant_id\": \"{{merchant_id}}\",\n  \"client_order_id\": \"{{manual_key}}\",\n  \"expected_amount\": \"100000000\",\n  \"asset_code\": \"USDC\",\n  \"network_code\": \"ETHEREUM\",\n  \"country_code\": \"CO\",\n  \"webhook_url\": \"https://{{webhook_host}}/tumipay/events\",\n  \"payer\": {\n    \"document_type\": \"SYNTHETIC\",\n    \"document_number\": \"TEST-0001\",\n    \"full_name\": \"Synthetic Payer\",\n    \"email\": \"payer@example.com\"\n  }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('manual_key', 'manual-' + Date.now().toString(36));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201 Created', () => pm.response.to.have.status(201));",
+                  "const p = pm.response.json().payload;",
+                  "pm.collectionVariables.set('manual_id', p.pay_in_id);",
+                  "pm.collectionVariables.set('manual_address', p.deposit_address);",
+                  "pm.collectionVariables.set('manual_created_at', p.created_at);",
+                  "pm.collectionVariables.set('manual_expires_at', p.expires_at);",
+                  "pm.collectionVariables.set('manual_tx', '0x' + require('crypto-js').lib.WordArray.random(32).toString());",
+                  "pm.collectionVariables.set('manual_tx2', '0x' + require('crypto-js').lib.WordArray.random(32).toString());",
+                  "pm.collectionVariables.set('manual_create_response', pm.response.text());",
+                  "pm.test('AWAITING_PAYMENT con dirección de depósito', () => { pm.expect(p.state).to.eql('AWAITING_PAYMENT'); pm.expect(p.deposit_address).to.match(/^0x[0-9a-f]{40}$/); });",
+                  "pm.test('Location apunta al pay-in', () => pm.expect(pm.response.headers.get('Location')).to.include(p.pay_in_id));"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Ejemplo real: 201 Created",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{manual_key}}"
+                  }
+                ],
+                "url": "{{base_url}}/api/v1/pay-ins",
+                "description": "**Propósito de negocio.** Crear una orden de cobro en stablecoin para un merchant y obtener la dirección de depósito a la que el pagador debe enviar el importe exacto.\n\n**Cuándo y por qué se usa.** Cuando el merchant inicia un cobro. Reintentar con la misma `Idempotency-Key` y el mismo cuerpo es seguro: devuelve la misma respuesta.\n\n**Entrada.**\n\n- Cabecera `Idempotency-Key` obligatoria, `[A-Za-z0-9._:-]{1,128}`, con ámbito (merchant, clave) y retención permanente. El script previo genera una nueva en cada ejecución (`manual_key`).\n- `merchant_id`: merchant registrado (demo: `11111111-1111-4111-8111-111111111111`).\n- `client_order_id`: referencia del merchant, única por merchant.\n- `expected_amount`: entero decimal en unidades mínimas (`100000000` = 100 USDC con 6 decimales); nunca decimales.\n- `asset_code` y `network_code`: par habilitado en `asset_network` (en local: USDC y USDT en ETHEREUM y POLYGON).\n- `country_code` ISO 3166-1; `webhook_url` HTTPS con un host exacto de `WEBHOOK_ALLOWED_HOSTS`.\n- `expiration_minutes` opcional (1–1440, 30 por defecto) y `metadata` opcional.\n- `payer`: datos del pagador; se guardan aparte y nunca se devuelven ni se notifican.\n\n**Respuesta.** 201 con `pay_in_id`, estado `AWAITING_PAYMENT`, `deposit_address`, `required_confirmations`, `expires_at` e instrucciones de pago, más la cabecera `Location`. Los bytes de esta respuesta se guardan y se devuelven idénticos en cada reintento.\n\n**Flujo interno.**\n\n- `PayInController.create` rechaza parámetros de consulta y convierte el cuerpo con `CreatePayInRequestMapper` (Jackson estricto y Bean Validation).\n- `CreatePayInUseCase.execute` valida la clave y busca una reserva previa con `CreationStore.find` → `JpaCreationStore` (`api_idempotency`).\n- Si no existe, comprueba el merchant (`MerchantDirectory`), el par activo/red (`AssetRegistry.findEnabled`) y el webhook (`ExactHttpsWebhookDestinations`). Después calcula `expires_at` y construye `PayIn.create`.\n- `JpaCreationStore.reserve` inserta todo en una transacción. Ante una violación de unicidad relee la reserva ganadora (carrera idempotente) o responde 409/104.\n- `AllocateDepositAddressUseCase` toma un lease sobre `address_request` y pide la dirección a `CustodyProvider` (`DeterministicCustodyProvider` en local), fuera de cualquier transacción.\n- `JpaCreationStore.completeAllocation` bloquea la dirección y la orden, adjunta la dirección (`PayIn.attachAddress`) y guarda la respuesta definitiva.\n\n**Reglas de negocio e invariantes.** La huella normalizada del cuerpo debe coincidir con la guardada para la clave. Un `client_order_id` es único por merchant. Una dirección de depósito pertenece a una sola orden (`address_guard`). Los términos de la orden son inmutables (triggers `protect_pay_in_terms`, `protect_creation_replay`).\n\n**Tablas.**\n\n- Escribe en la reserva: `payer`, `pay_in`, `pay_in_metadata`, `api_idempotency` (PENDING), `address_request` (trabajo de asignación), `state_history` (CREATED) y `outbox_notification` (un trigger crea `notification_delivery`).\n- Escribe en la asignación: `address_guard`, `deposit_address`, `state_history` (AWAITING_PAYMENT), `outbox_notification`, `api_idempotency` (COMPLETED con la respuesta).\n- Lee: `merchant`, `asset_network`, `network`.\n\n**Transacción.** Dos transacciones cortas (reserva y asignación) con 5 s de timeout y 2 s de espera de lock. La llamada al custodio queda entre ambas y nunca dentro de una transacción.\n\n**Transiciones de estado.** CREATED → AWAITING_PAYMENT. Si el custodio falla de forma permanente: CREATED → FAILED.\n\n**Efecto financiero.** Ninguno: crear una orden no toca el libro mayor.\n\n**Procesos asíncronos y notificaciones.** Si el custodio falla de forma temporal, la API responde 503/109 con `Retry-After` y `CreationRecoveryJob` reintenta la asignación cada 5 s (hasta 8 intentos). Cada transición genera una notificación firmada al `webhook_url`, que entrega `NotificationDispatchJob`.\n\n**Errores posibles.**\n\n- 400/100: cuerpo inválido, campo desconocido, importe decimal, falta la clave o webhook no permitido.\n- 404/102: merchant inexistente.\n- 422/101: activo o red sin despliegue registrado.\n- 409/103: misma clave con otro cuerpo.\n- 409/104: `client_order_id` ya usado con otra clave.\n- 409/105: otra petición con la misma clave está asignando la dirección.\n- 503/109: custodio no disponible temporalmente (con `Retry-After`).\n- 502/110: fallo permanente del custodio.\n- 503/111: base de datos no disponible.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"merchant_id\": \"{{merchant_id}}\",\n  \"client_order_id\": \"{{manual_key}}\",\n  \"expected_amount\": \"100000000\",\n  \"asset_code\": \"USDC\",\n  \"network_code\": \"ETHEREUM\",\n  \"country_code\": \"CO\",\n  \"webhook_url\": \"https://{{webhook_host}}/tumipay/events\",\n  \"payer\": {\n    \"document_type\": \"SYNTHETIC\",\n    \"document_number\": \"TEST-0001\",\n    \"full_name\": \"Synthetic Payer\",\n    \"email\": \"payer@example.com\"\n  }\n}"
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "X-Correlation-Id",
+                  "value": "4360eb41-e59f-4088-b000-a7489c39e7bf"
+                },
+                {
+                  "key": "Location",
+                  "value": "/api/v1/pay-ins/1ba7fb20-727d-4a4e-b0bf-214fe5897aeb"
+                },
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"response_code\": \"000\",\n  \"response_message\": \"Successful operation\",\n  \"payload\": {\n    \"pay_in_id\": \"1ba7fb20-727d-4a4e-b0bf-214fe5897aeb\",\n    \"merchant_id\": \"11111111-1111-4111-8111-111111111111\",\n    \"client_order_id\": \"manual-my67ilq7\",\n    \"state\": \"AWAITING_PAYMENT\",\n    \"reasons\": [],\n    \"deposit_address\": \"0xbd9b8133181311364ae0291d399c0a0beed484c3\",\n    \"network_code\": \"ETHEREUM\",\n    \"asset_code\": \"USDC\",\n    \"expected_amount\": \"100000000\",\n    \"decimals\": 6,\n    \"required_confirmations\": 12,\n    \"created_at\": \"2026-12-27T18:53:51.888315Z\",\n    \"expires_at\": \"2026-12-27T19:23:51.888315Z\",\n    \"payment_instructions\": \"Simulation only. Use synthetic test assets only. Never send real funds.\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "id": "235070e8-6e12-56d3-acf3-4e37beda53c4",
+          "name": "1.2 Repetir la misma creación (respuesta idéntica)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{manual_key}}"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/pay-ins",
+            "description": "**Qué demuestra.** Misma clave y cuerpo equivalente: devuelve los bytes guardados en `api_idempotency` sin crear otra orden.\n\n**Dónde se rechaza.** `CreatePayInUseCase.execute` encuentra la reserva completada.\n\n**Efectos.** Ninguno nuevo.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"merchant_id\": \"{{merchant_id}}\",\n  \"client_order_id\": \"{{manual_key}}\",\n  \"expected_amount\": \"100000000\",\n  \"asset_code\": \"USDC\",\n  \"network_code\": \"ETHEREUM\",\n  \"country_code\": \"CO\",\n  \"webhook_url\": \"https://{{webhook_host}}/tumipay/events\",\n  \"payer\": {\n    \"document_type\": \"SYNTHETIC\",\n    \"document_number\": \"TEST-0001\",\n    \"full_name\": \"Synthetic Payer\",\n    \"email\": \"payer@example.com\"\n  }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', () => pm.response.to.have.status(201));",
+                  "pm.test('bytes idénticos', () => pm.expect(pm.response.text()).to.eql(pm.collectionVariables.get('manual_create_response')));"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Ejemplo real: 201 Created",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{manual_key}}"
+                  }
+                ],
+                "url": "{{base_url}}/api/v1/pay-ins",
+                "description": "**Qué demuestra.** Misma clave y cuerpo equivalente: devuelve los bytes guardados en `api_idempotency` sin crear otra orden.\n\n**Dónde se rechaza.** `CreatePayInUseCase.execute` encuentra la reserva completada.\n\n**Efectos.** Ninguno nuevo.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"merchant_id\": \"{{merchant_id}}\",\n  \"client_order_id\": \"{{manual_key}}\",\n  \"expected_amount\": \"100000000\",\n  \"asset_code\": \"USDC\",\n  \"network_code\": \"ETHEREUM\",\n  \"country_code\": \"CO\",\n  \"webhook_url\": \"https://{{webhook_host}}/tumipay/events\",\n  \"payer\": {\n    \"document_type\": \"SYNTHETIC\",\n    \"document_number\": \"TEST-0001\",\n    \"full_name\": \"Synthetic Payer\",\n    \"email\": \"payer@example.com\"\n  }\n}"
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "X-Correlation-Id",
+                  "value": "54672b20-5c1a-41c5-85ca-cf1c69032548"
+                },
+                {
+                  "key": "Location",
+                  "value": "/api/v1/pay-ins/1ba7fb20-727d-4a4e-b0bf-214fe5897aeb"
+                },
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"response_code\": \"000\",\n  \"response_message\": \"Successful operation\",\n  \"payload\": {\n    \"pay_in_id\": \"1ba7fb20-727d-4a4e-b0bf-214fe5897aeb\",\n    \"merchant_id\": \"11111111-1111-4111-8111-111111111111\",\n    \"client_order_id\": \"manual-my67ilq7\",\n    \"state\": \"AWAITING_PAYMENT\",\n    \"reasons\": [],\n    \"deposit_address\": \"0xbd9b8133181311364ae0291d399c0a0beed484c3\",\n    \"network_code\": \"ETHEREUM\",\n    \"asset_code\": \"USDC\",\n    \"expected_amount\": \"100000000\",\n    \"decimals\": 6,\n    \"required_confirmations\": 12,\n    \"created_at\": \"2026-12-27T18:53:51.888315Z\",\n    \"expires_at\": \"2026-12-27T19:23:51.888315Z\",\n    \"payment_instructions\": \"Simulation only. Use synthetic test assets only. Never send real funds.\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "id": "a837004f-91bc-5daf-9778-cc515909e487",
+          "name": "1.3 Misma Idempotency-Key con otro cuerpo (409/103)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{manual_key}}"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/pay-ins",
+            "description": "**Qué demuestra.** La huella normalizada del cuerpo difiere de la guardada para la clave.\n\n**Dónde se rechaza.** `CreatePayInUseCase` (comparación de huellas).\n\n**Efectos.** Sin efectos persistentes: no se escribe en ninguna tabla.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"merchant_id\": \"{{merchant_id}}\",\n  \"client_order_id\": \"{{manual_key}}\",\n  \"expected_amount\": \"200000000\",\n  \"asset_code\": \"USDC\",\n  \"network_code\": \"ETHEREUM\",\n  \"country_code\": \"CO\",\n  \"webhook_url\": \"https://{{webhook_host}}/tumipay/events\",\n  \"payer\": {\n    \"document_type\": \"SYNTHETIC\",\n    \"document_number\": \"TEST-0001\",\n    \"full_name\": \"Synthetic Payer\",\n    \"email\": \"payer@example.com\"\n  }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 409', () => pm.response.to.have.status(409));",
+                  "pm.test('código 103', () => pm.expect(pm.response.json().response_code).to.eql('103'));",
+                  "pm.test('X-Correlation-Id coincide con el cuerpo', () => pm.expect(pm.response.headers.get('X-Correlation-Id')).to.eql(pm.response.json().payload.correlation_id));"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Ejemplo real: 409 Conflict",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{manual_key}}"
+                  }
+                ],
+                "url": "{{base_url}}/api/v1/pay-ins",
+                "description": "**Qué demuestra.** La huella normalizada del cuerpo difiere de la guardada para la clave.\n\n**Dónde se rechaza.** `CreatePayInUseCase` (comparación de huellas).\n\n**Efectos.** Sin efectos persistentes: no se escribe en ninguna tabla.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"merchant_id\": \"{{merchant_id}}\",\n  \"client_order_id\": \"{{manual_key}}\",\n  \"expected_amount\": \"200000000\",\n  \"asset_code\": \"USDC\",\n  \"network_code\": \"ETHEREUM\",\n  \"country_code\": \"CO\",\n  \"webhook_url\": \"https://{{webhook_host}}/tumipay/events\",\n  \"payer\": {\n    \"document_type\": \"SYNTHETIC\",\n    \"document_number\": \"TEST-0001\",\n    \"full_name\": \"Synthetic Payer\",\n    \"email\": \"payer@example.com\"\n  }\n}"
+                }
+              },
+              "status": "Conflict",
+              "code": 409,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "X-Correlation-Id",
+                  "value": "c42a6583-3825-45d4-8542-135ab0ca8f13"
+                },
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"response_code\": \"103\",\n  \"response_message\": \"Idempotency key conflict\",\n  \"payload\": {\n    \"error\": \"IDEMPOTENCY_CONFLICT\",\n    \"correlation_id\": \"c42a6583-3825-45d4-8542-135ab0ca8f13\",\n    \"fields\": []\n  }\n}"
+            }
+          ]
+        },
+        {
+          "id": "0906723b-3f56-569f-a2fa-93d5d6c8fe69",
+          "name": "1.4 Mismo client_order_id con otra clave (409/104)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{manual_key}}-other"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/pay-ins",
+            "description": "**Qué demuestra.** El par (merchant, client_order_id) es único.\n\n**Dónde se rechaza.** Restricción única de `pay_in`, traducida en `JpaCreationStore.reserve`.\n\n**Efectos.** La transacción se revierte entera.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"merchant_id\": \"{{merchant_id}}\",\n  \"client_order_id\": \"{{manual_key}}\",\n  \"expected_amount\": \"100000000\",\n  \"asset_code\": \"USDC\",\n  \"network_code\": \"ETHEREUM\",\n  \"country_code\": \"CO\",\n  \"webhook_url\": \"https://{{webhook_host}}/tumipay/events\",\n  \"payer\": {\n    \"document_type\": \"SYNTHETIC\",\n    \"document_number\": \"TEST-0001\",\n    \"full_name\": \"Synthetic Payer\",\n    \"email\": \"payer@example.com\"\n  }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 409', () => pm.response.to.have.status(409));",
+                  "pm.test('código 104', () => pm.expect(pm.response.json().response_code).to.eql('104'));",
+                  "pm.test('X-Correlation-Id coincide con el cuerpo', () => pm.expect(pm.response.headers.get('X-Correlation-Id')).to.eql(pm.response.json().payload.correlation_id));"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Ejemplo real: 409 Conflict",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{manual_key}}-other"
+                  }
+                ],
+                "url": "{{base_url}}/api/v1/pay-ins",
+                "description": "**Qué demuestra.** El par (merchant, client_order_id) es único.\n\n**Dónde se rechaza.** Restricción única de `pay_in`, traducida en `JpaCreationStore.reserve`.\n\n**Efectos.** La transacción se revierte entera.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"merchant_id\": \"{{merchant_id}}\",\n  \"client_order_id\": \"{{manual_key}}\",\n  \"expected_amount\": \"100000000\",\n  \"asset_code\": \"USDC\",\n  \"network_code\": \"ETHEREUM\",\n  \"country_code\": \"CO\",\n  \"webhook_url\": \"https://{{webhook_host}}/tumipay/events\",\n  \"payer\": {\n    \"document_type\": \"SYNTHETIC\",\n    \"document_number\": \"TEST-0001\",\n    \"full_name\": \"Synthetic Payer\",\n    \"email\": \"payer@example.com\"\n  }\n}"
+                }
+              },
+              "status": "Conflict",
+              "code": 409,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "X-Correlation-Id",
+                  "value": "fbc48995-7e25-47d8-b747-23f7e17cc916"
+                },
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"response_code\": \"104\",\n  \"response_message\": \"Client order conflict\",\n  \"payload\": {\n    \"error\": \"CLIENT_ORDER_CONFLICT\",\n    \"correlation_id\": \"fbc48995-7e25-47d8-b747-23f7e17cc916\",\n    \"fields\": []\n  }\n}"
+            }
+          ]
+        },
+        {
+          "id": "16a1cc1b-f82c-5339-9c2b-9cbb53073333",
+          "name": "1.5 Sin Idempotency-Key (400/100)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/pay-ins",
+            "description": "**Qué demuestra.** La cabecera es obligatoria.\n\n**Dónde se rechaza.** `CreatePayInUseCase.execute`.\n\n**Efectos.** Sin efectos persistentes: no se escribe en ninguna tabla.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"merchant_id\": \"{{merchant_id}}\",\n  \"client_order_id\": \"{{manual_key}}-nokey\",\n  \"expected_amount\": \"100000000\",\n  \"asset_code\": \"USDC\",\n  \"network_code\": \"ETHEREUM\",\n  \"country_code\": \"CO\",\n  \"webhook_url\": \"https://{{webhook_host}}/tumipay/events\",\n  \"payer\": {\n    \"document_type\": \"SYNTHETIC\",\n    \"document_number\": \"TEST-0001\",\n    \"full_name\": \"Synthetic Payer\",\n    \"email\": \"payer@example.com\"\n  }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 400', () => pm.response.to.have.status(400));",
+                  "pm.test('código 100', () => pm.expect(pm.response.json().response_code).to.eql('100'));",
+                  "pm.test('X-Correlation-Id coincide con el cuerpo', () => pm.expect(pm.response.headers.get('X-Correlation-Id')).to.eql(pm.response.json().payload.correlation_id));"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Ejemplo real: 400 Bad Request",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{base_url}}/api/v1/pay-ins",
+                "description": "**Qué demuestra.** La cabecera es obligatoria.\n\n**Dónde se rechaza.** `CreatePayInUseCase.execute`.\n\n**Efectos.** Sin efectos persistentes: no se escribe en ninguna tabla.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"merchant_id\": \"{{merchant_id}}\",\n  \"client_order_id\": \"{{manual_key}}-nokey\",\n  \"expected_amount\": \"100000000\",\n  \"asset_code\": \"USDC\",\n  \"network_code\": \"ETHEREUM\",\n  \"country_code\": \"CO\",\n  \"webhook_url\": \"https://{{webhook_host}}/tumipay/events\",\n  \"payer\": {\n    \"document_type\": \"SYNTHETIC\",\n    \"document_number\": \"TEST-0001\",\n    \"full_name\": \"Synthetic Payer\",\n    \"email\": \"payer@example.com\"\n  }\n}"
+                }
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "X-Correlation-Id",
+                  "value": "ed44c28e-2b66-4a68-956a-ed6bbd2f9136"
+                },
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"response_code\": \"100\",\n  \"response_message\": \"Invalid request\",\n  \"payload\": {\n    \"error\": \"INVALID_REQUEST\",\n    \"correlation_id\": \"ed44c28e-2b66-4a68-956a-ed6bbd2f9136\",\n    \"fields\": [\n      \"Idempotency-Key\"\n    ]\n  }\n}"
+            }
+          ]
+        },
+        {
+          "id": "090bf364-d6ad-5ef5-8b65-d2914a01a725",
+          "name": "1.6 Importe con decimales (400/100)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{manual_key}}-decimal"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/pay-ins",
+            "description": "**Qué demuestra.** Los importes viajan como enteros en unidades mínimas.\n\n**Dónde se rechaza.** Bean Validation del cuerpo; la respuesta nombra el campo.\n\n**Efectos.** Sin efectos persistentes: no se escribe en ninguna tabla.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"merchant_id\": \"{{merchant_id}}\",\n  \"client_order_id\": \"{{manual_key}}-decimal\",\n  \"expected_amount\": \"100.5\",\n  \"asset_code\": \"USDC\",\n  \"network_code\": \"ETHEREUM\",\n  \"country_code\": \"CO\",\n  \"webhook_url\": \"https://{{webhook_host}}/tumipay/events\",\n  \"payer\": {\n    \"document_type\": \"SYNTHETIC\",\n    \"document_number\": \"TEST-0001\",\n    \"full_name\": \"Synthetic Payer\",\n    \"email\": \"payer@example.com\"\n  }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 400', () => pm.response.to.have.status(400));",
+                  "pm.test('código 100', () => pm.expect(pm.response.json().response_code).to.eql('100'));",
+                  "pm.test('X-Correlation-Id coincide con el cuerpo', () => pm.expect(pm.response.headers.get('X-Correlation-Id')).to.eql(pm.response.json().payload.correlation_id));",
+                  "pm.test('nombra expected_amount', () => pm.expect(pm.response.json().payload.fields).to.eql(['expected_amount']));"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Ejemplo real: 400 Bad Request",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{manual_key}}-decimal"
+                  }
+                ],
+                "url": "{{base_url}}/api/v1/pay-ins",
+                "description": "**Qué demuestra.** Los importes viajan como enteros en unidades mínimas.\n\n**Dónde se rechaza.** Bean Validation del cuerpo; la respuesta nombra el campo.\n\n**Efectos.** Sin efectos persistentes: no se escribe en ninguna tabla.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"merchant_id\": \"{{merchant_id}}\",\n  \"client_order_id\": \"{{manual_key}}-decimal\",\n  \"expected_amount\": \"100.5\",\n  \"asset_code\": \"USDC\",\n  \"network_code\": \"ETHEREUM\",\n  \"country_code\": \"CO\",\n  \"webhook_url\": \"https://{{webhook_host}}/tumipay/events\",\n  \"payer\": {\n    \"document_type\": \"SYNTHETIC\",\n    \"document_number\": \"TEST-0001\",\n    \"full_name\": \"Synthetic Payer\",\n    \"email\": \"payer@example.com\"\n  }\n}"
+                }
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "X-Correlation-Id",
+                  "value": "6ec85d57-e40c-49ed-b46c-1d9216e204c1"
+                },
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"response_code\": \"100\",\n  \"response_message\": \"Invalid request\",\n  \"payload\": {\n    \"error\": \"INVALID_REQUEST\",\n    \"correlation_id\": \"6ec85d57-e40c-49ed-b46c-1d9216e204c1\",\n    \"fields\": [\n      \"expected_amount\"\n    ]\n  }\n}"
+            }
+          ]
+        },
+        {
+          "id": "a71f175d-60e5-5385-ab89-d1a85d889de3",
+          "name": "1.7 Webhook fuera de la lista permitida (400/100)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{manual_key}}-host"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/pay-ins",
+            "description": "**Qué demuestra.** Protección SSRF: solo HTTPS y hosts exactos de `WEBHOOK_ALLOWED_HOSTS`.\n\n**Dónde se rechaza.** `ExactHttpsWebhookDestinations.requireAllowed`.\n\n**Efectos.** Sin efectos persistentes: no se escribe en ninguna tabla.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"merchant_id\": \"{{merchant_id}}\",\n  \"client_order_id\": \"{{manual_key}}-host\",\n  \"expected_amount\": \"100000000\",\n  \"asset_code\": \"USDC\",\n  \"network_code\": \"ETHEREUM\",\n  \"country_code\": \"CO\",\n  \"webhook_url\": \"https://attacker.example.net/hook\",\n  \"payer\": {\n    \"document_type\": \"SYNTHETIC\",\n    \"document_number\": \"TEST-0001\",\n    \"full_name\": \"Synthetic Payer\",\n    \"email\": \"payer@example.com\"\n  }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 400', () => pm.response.to.have.status(400));",
+                  "pm.test('código 100', () => pm.expect(pm.response.json().response_code).to.eql('100'));",
+                  "pm.test('X-Correlation-Id coincide con el cuerpo', () => pm.expect(pm.response.headers.get('X-Correlation-Id')).to.eql(pm.response.json().payload.correlation_id));"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Ejemplo real: 400 Bad Request",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{manual_key}}-host"
+                  }
+                ],
+                "url": "{{base_url}}/api/v1/pay-ins",
+                "description": "**Qué demuestra.** Protección SSRF: solo HTTPS y hosts exactos de `WEBHOOK_ALLOWED_HOSTS`.\n\n**Dónde se rechaza.** `ExactHttpsWebhookDestinations.requireAllowed`.\n\n**Efectos.** Sin efectos persistentes: no se escribe en ninguna tabla.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"merchant_id\": \"{{merchant_id}}\",\n  \"client_order_id\": \"{{manual_key}}-host\",\n  \"expected_amount\": \"100000000\",\n  \"asset_code\": \"USDC\",\n  \"network_code\": \"ETHEREUM\",\n  \"country_code\": \"CO\",\n  \"webhook_url\": \"https://attacker.example.net/hook\",\n  \"payer\": {\n    \"document_type\": \"SYNTHETIC\",\n    \"document_number\": \"TEST-0001\",\n    \"full_name\": \"Synthetic Payer\",\n    \"email\": \"payer@example.com\"\n  }\n}"
+                }
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "X-Correlation-Id",
+                  "value": "4416b078-d893-4c0d-aaa5-91b42b178bea"
+                },
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"response_code\": \"100\",\n  \"response_message\": \"Invalid request\",\n  \"payload\": {\n    \"error\": \"INVALID_REQUEST\",\n    \"correlation_id\": \"4416b078-d893-4c0d-aaa5-91b42b178bea\",\n    \"fields\": [\n      \"webhook_url\"\n    ]\n  }\n}"
+            }
+          ]
+        },
+        {
+          "id": "77a235f3-b1f3-5c76-aa58-e28fed1fe926",
+          "name": "1.8 Merchant inexistente (404/102)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{manual_key}}-merchant"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/pay-ins",
+            "description": "**Qué demuestra.** Solo los merchants registrados pueden crear órdenes.\n\n**Dónde se rechaza.** `MerchantDirectory.exists`, dentro de `CreatePayInUseCase`.\n\n**Efectos.** Sin efectos persistentes: no se escribe en ninguna tabla.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"merchant_id\": \"00000000-0000-4000-8000-000000000000\",\n  \"client_order_id\": \"{{manual_key}}-merchant\",\n  \"expected_amount\": \"100000000\",\n  \"asset_code\": \"USDC\",\n  \"network_code\": \"ETHEREUM\",\n  \"country_code\": \"CO\",\n  \"webhook_url\": \"https://{{webhook_host}}/tumipay/events\",\n  \"payer\": {\n    \"document_type\": \"SYNTHETIC\",\n    \"document_number\": \"TEST-0001\",\n    \"full_name\": \"Synthetic Payer\",\n    \"email\": \"payer@example.com\"\n  }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 404', () => pm.response.to.have.status(404));",
+                  "pm.test('código 102', () => pm.expect(pm.response.json().response_code).to.eql('102'));",
+                  "pm.test('X-Correlation-Id coincide con el cuerpo', () => pm.expect(pm.response.headers.get('X-Correlation-Id')).to.eql(pm.response.json().payload.correlation_id));"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Ejemplo real: 404 Not Found",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{manual_key}}-merchant"
+                  }
+                ],
+                "url": "{{base_url}}/api/v1/pay-ins",
+                "description": "**Qué demuestra.** Solo los merchants registrados pueden crear órdenes.\n\n**Dónde se rechaza.** `MerchantDirectory.exists`, dentro de `CreatePayInUseCase`.\n\n**Efectos.** Sin efectos persistentes: no se escribe en ninguna tabla.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"merchant_id\": \"00000000-0000-4000-8000-000000000000\",\n  \"client_order_id\": \"{{manual_key}}-merchant\",\n  \"expected_amount\": \"100000000\",\n  \"asset_code\": \"USDC\",\n  \"network_code\": \"ETHEREUM\",\n  \"country_code\": \"CO\",\n  \"webhook_url\": \"https://{{webhook_host}}/tumipay/events\",\n  \"payer\": {\n    \"document_type\": \"SYNTHETIC\",\n    \"document_number\": \"TEST-0001\",\n    \"full_name\": \"Synthetic Payer\",\n    \"email\": \"payer@example.com\"\n  }\n}"
+                }
+              },
+              "status": "Not Found",
+              "code": 404,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "X-Correlation-Id",
+                  "value": "7a1b87ff-9171-4c3c-9b79-4ceb3372d42f"
+                },
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"response_code\": \"102\",\n  \"response_message\": \"Merchant not found\",\n  \"payload\": {\n    \"error\": \"MERCHANT_NOT_FOUND\",\n    \"correlation_id\": \"7a1b87ff-9171-4c3c-9b79-4ceb3372d42f\",\n    \"fields\": []\n  }\n}"
+            }
+          ]
+        },
+        {
+          "id": "50997976-7030-5b7a-a146-313774001166",
+          "name": "1.9 Activo/red no habilitados (422/101)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{manual_key}}-pair"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/pay-ins",
+            "description": "**Qué demuestra.** DAI no tiene despliegue en `asset_network`.\n\n**Dónde se rechaza.** `AssetRegistry.findEnabled`.\n\n**Efectos.** Sin efectos persistentes: no se escribe en ninguna tabla.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"merchant_id\": \"{{merchant_id}}\",\n  \"client_order_id\": \"{{manual_key}}-pair\",\n  \"expected_amount\": \"100000000\",\n  \"asset_code\": \"DAI\",\n  \"network_code\": \"ETHEREUM\",\n  \"country_code\": \"CO\",\n  \"webhook_url\": \"https://{{webhook_host}}/tumipay/events\",\n  \"payer\": {\n    \"document_type\": \"SYNTHETIC\",\n    \"document_number\": \"TEST-0001\",\n    \"full_name\": \"Synthetic Payer\",\n    \"email\": \"payer@example.com\"\n  }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 422', () => pm.response.to.have.status(422));",
+                  "pm.test('código 101', () => pm.expect(pm.response.json().response_code).to.eql('101'));",
+                  "pm.test('X-Correlation-Id coincide con el cuerpo', () => pm.expect(pm.response.headers.get('X-Correlation-Id')).to.eql(pm.response.json().payload.correlation_id));"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Ejemplo real: 422 Unprocessable Entity (WebDAV) (RFC 4918)",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{manual_key}}-pair"
+                  }
+                ],
+                "url": "{{base_url}}/api/v1/pay-ins",
+                "description": "**Qué demuestra.** DAI no tiene despliegue en `asset_network`.\n\n**Dónde se rechaza.** `AssetRegistry.findEnabled`.\n\n**Efectos.** Sin efectos persistentes: no se escribe en ninguna tabla.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"merchant_id\": \"{{merchant_id}}\",\n  \"client_order_id\": \"{{manual_key}}-pair\",\n  \"expected_amount\": \"100000000\",\n  \"asset_code\": \"DAI\",\n  \"network_code\": \"ETHEREUM\",\n  \"country_code\": \"CO\",\n  \"webhook_url\": \"https://{{webhook_host}}/tumipay/events\",\n  \"payer\": {\n    \"document_type\": \"SYNTHETIC\",\n    \"document_number\": \"TEST-0001\",\n    \"full_name\": \"Synthetic Payer\",\n    \"email\": \"payer@example.com\"\n  }\n}"
+                }
+              },
+              "status": "Unprocessable Entity (WebDAV) (RFC 4918)",
+              "code": 422,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "X-Correlation-Id",
+                  "value": "392e6844-5a59-4f52-96e4-e5cc6b40c77e"
+                },
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"response_code\": \"101\",\n  \"response_message\": \"Unsupported asset and network\",\n  \"payload\": {\n    \"error\": \"UNSUPPORTED_ASSET_NETWORK\",\n    \"correlation_id\": \"392e6844-5a59-4f52-96e4-e5cc6b40c77e\",\n    \"fields\": []\n  }\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "306530fc-b726-502f-b277-7fcfb7aa5d19",
+      "name": "2. Pay-ins: consulta",
+      "description": "Estado, historial y transferencias del pay-in creado en 1.1. Repite 2.1 después de cada evento para ver el cambio de estado.",
+      "item": [
+        {
+          "id": "134cadea-faed-5420-835e-311e9d12becf",
+          "name": "2.1 Consultar el pay-in",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/pay-ins/{{manual_id}}",
+            "description": "**Propósito de negocio.** Consultar el estado actual de un pay-in con sus primeras transferencias y entradas de historial.\n\n**Cuándo y por qué se usa.** Para seguir el ciclo de vida (por ejemplo, ver DETECTED o SETTLED después de enviar eventos) o conciliar con el merchant.\n\n**Entrada.** `pay_in_id` (UUID) en la ruta. No admite parámetros de consulta.\n\n**Respuesta.** 200 con `order` (estado, `reasons` de retención, dirección, importes en unidades mínimas, confirmaciones requeridas, fechas), `transfers` e `history` (primera página de 20).\n\n**Flujo interno.** `PayInController.detail` → `QueryPayInUseCase.detail` → `PayInReadStore` → `JpaPayInReadStore.detail`.\n\n**Reglas de negocio e invariantes.** Solo lectura. Los datos del pagador nunca se exponen.\n\n**Tablas.** Lee `pay_in`, `asset_network`, `deposit_address`, `transfer` y `state_history`.\n\n**Transacción.** Una transacción de solo lectura en REPEATABLE READ, para que orden, transferencias e historial formen una foto coherente.\n\n**Transiciones de estado.** Ninguna.\n\n**Efecto financiero.** Ninguno.\n\n**Procesos asíncronos y notificaciones.** Refleja lo que los workers ya han procesado: tras enviar un evento, puede tardar alrededor de un segundo en verse el cambio.\n\n**Errores posibles.** 400/100 si el identificador no es un UUID; 404/106 si no existe; 503/111 si la base de datos no está disponible."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const o = pm.response.json().payload.order;",
+                  "console.log('Estado actual:', o.state, o.reasons);",
+                  "pm.test('estado actual: ' + o.state + (o.reasons.length ? ' ' + JSON.stringify(o.reasons) : ''), () => pm.expect(o.pay_in_id).to.eql(pm.collectionVariables.get('manual_id')));"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Ejemplo real: 200 OK",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/v1/pay-ins/{{manual_id}}",
+                "description": "**Propósito de negocio.** Consultar el estado actual de un pay-in con sus primeras transferencias y entradas de historial.\n\n**Cuándo y por qué se usa.** Para seguir el ciclo de vida (por ejemplo, ver DETECTED o SETTLED después de enviar eventos) o conciliar con el merchant.\n\n**Entrada.** `pay_in_id` (UUID) en la ruta. No admite parámetros de consulta.\n\n**Respuesta.** 200 con `order` (estado, `reasons` de retención, dirección, importes en unidades mínimas, confirmaciones requeridas, fechas), `transfers` e `history` (primera página de 20).\n\n**Flujo interno.** `PayInController.detail` → `QueryPayInUseCase.detail` → `PayInReadStore` → `JpaPayInReadStore.detail`.\n\n**Reglas de negocio e invariantes.** Solo lectura. Los datos del pagador nunca se exponen.\n\n**Tablas.** Lee `pay_in`, `asset_network`, `deposit_address`, `transfer` y `state_history`.\n\n**Transacción.** Una transacción de solo lectura en REPEATABLE READ, para que orden, transferencias e historial formen una foto coherente.\n\n**Transiciones de estado.** Ninguna.\n\n**Efecto financiero.** Ninguno.\n\n**Procesos asíncronos y notificaciones.** Refleja lo que los workers ya han procesado: tras enviar un evento, puede tardar alrededor de un segundo en verse el cambio.\n\n**Errores posibles.** 400/100 si el identificador no es un UUID; 404/106 si no existe; 503/111 si la base de datos no está disponible."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "X-Correlation-Id",
+                  "value": "7372510d-aa90-44ed-80ab-ece758ccdc89"
+                },
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"response_code\": \"000\",\n  \"response_message\": \"Successful operation\",\n  \"payload\": {\n    \"order\": {\n      \"pay_in_id\": \"1ba7fb20-727d-4a4e-b0bf-214fe5897aeb\",\n      \"merchant_id\": \"11111111-1111-4111-8111-111111111111\",\n      \"client_order_id\": \"manual-my67ilq7\",\n      \"state\": \"AWAITING_PAYMENT\",\n      \"reasons\": [],\n      \"deposit_address\": \"0xbd9b8133181311364ae0291d399c0a0beed484c3\",\n      \"network_code\": \"ETHEREUM\",\n      \"asset_code\": \"USDC\",\n      \"expected_amount\": \"100000000\",\n      \"decimals\": 6,\n      \"required_confirmations\": 12,\n      \"created_at\": \"2026-12-27T18:53:51.888315Z\",\n      \"expires_at\": \"2026-12-27T19:23:51.888315Z\",\n      \"payment_instructions\": \"Simulation only. Use synthetic test assets only. Never send real funds.\"\n    },\n    \"transfers\": {\n      \"items\": [],\n      \"next_cursor\": null\n    },\n    \"state_history\": {\n      \"items\": [\n        {\n          \"sequence\": 1,\n          \"previous_state\": null,\n          \"state\": \"CREATED\",\n          \"reasons\": [],\n          \"changed_at\": \"2026-12-27T18:53:51.888315Z\",\n          \"financial_effect\": \"NONE\"\n        },\n        {\n          \"sequence\": 2,\n          \"previous_state\": \"CREATED\",\n          \"state\": \"AWAITING_PAYMENT\",\n          \"reasons\": [],\n          \"changed_at\": \"2026-12-27T18:53:51.897600Z\",\n          \"financial_effect\": \"NONE\"\n        }\n      ],\n      \"next_cursor\": null\n    }\n  }\n}"
+            }
+          ]
+        },
+        {
+          "id": "eaeb9097-ecd2-5be4-b9f7-67dfee7d6c0b",
+          "name": "2.2 Historial de estados",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/pay-ins/{{manual_id}}/state-history?limit=20",
+            "description": "**Propósito de negocio.** Auditar todas las transiciones de un pay-in con su efecto financiero.\n\n**Cuándo y por qué se usa.** Para reconstruir qué pasó y cuándo, o verificar liquidaciones (`SETTLEMENT`) y reversos (`REVERSAL`).\n\n**Entrada.** `pay_in_id`; `limit` de 1 a 100 (20 por defecto); `cursor` opcional devuelto por la página anterior.\n\n**Respuesta.** 200 con `items` (secuencia, estado, motivos, `financial_effect`, fecha) y `next_cursor` si hay más.\n\n**Flujo interno.** `PayInController.history` → `QueryPayInUseCase.history` (valida límite y cursor) → `JpaPayInReadStore.history`.\n\n**Reglas de negocio e invariantes.** `state_history` es append-only. El cursor es opaco y está ligado al pay-in que lo generó.\n\n**Tablas.** Lee `state_history` (paginación por clave sobre la secuencia).\n\n**Transacción.** Solo lectura.\n\n**Errores posibles.** 400/100 por límite fuera de rango, cursor inválido o cursor de otro pay-in; 404/106 si la orden no existe."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('empieza en CREATED', () => pm.expect(pm.response.json().payload.items[0].state).to.eql('CREATED'));"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Ejemplo real: 200 OK",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/v1/pay-ins/{{manual_id}}/state-history?limit=20",
+                "description": "**Propósito de negocio.** Auditar todas las transiciones de un pay-in con su efecto financiero.\n\n**Cuándo y por qué se usa.** Para reconstruir qué pasó y cuándo, o verificar liquidaciones (`SETTLEMENT`) y reversos (`REVERSAL`).\n\n**Entrada.** `pay_in_id`; `limit` de 1 a 100 (20 por defecto); `cursor` opcional devuelto por la página anterior.\n\n**Respuesta.** 200 con `items` (secuencia, estado, motivos, `financial_effect`, fecha) y `next_cursor` si hay más.\n\n**Flujo interno.** `PayInController.history` → `QueryPayInUseCase.history` (valida límite y cursor) → `JpaPayInReadStore.history`.\n\n**Reglas de negocio e invariantes.** `state_history` es append-only. El cursor es opaco y está ligado al pay-in que lo generó.\n\n**Tablas.** Lee `state_history` (paginación por clave sobre la secuencia).\n\n**Transacción.** Solo lectura.\n\n**Errores posibles.** 400/100 por límite fuera de rango, cursor inválido o cursor de otro pay-in; 404/106 si la orden no existe."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "X-Correlation-Id",
+                  "value": "1775cea4-e60b-40b9-bb7a-5481c9d17ed7"
+                },
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"response_code\": \"000\",\n  \"response_message\": \"Successful operation\",\n  \"payload\": {\n    \"items\": [\n      {\n        \"sequence\": 1,\n        \"previous_state\": null,\n        \"state\": \"CREATED\",\n        \"reasons\": [],\n        \"changed_at\": \"2026-12-27T18:53:51.888315Z\",\n        \"financial_effect\": \"NONE\"\n      },\n      {\n        \"sequence\": 2,\n        \"previous_state\": \"CREATED\",\n        \"state\": \"AWAITING_PAYMENT\",\n        \"reasons\": [],\n        \"changed_at\": \"2026-12-27T18:53:51.897600Z\",\n        \"financial_effect\": \"NONE\"\n      }\n    ],\n    \"next_cursor\": null\n  }\n}"
+            }
+          ]
+        },
+        {
+          "id": "9a4a9b71-ae50-5fd9-b98f-714104d4294b",
+          "name": "2.3 Transferencias del pay-in",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/pay-ins/{{manual_id}}/transfers?limit=20",
+            "description": "**Propósito de negocio.** Ver las transferencias on-chain observadas para la dirección del pay-in.\n\n**Cuándo y por qué se usa.** Para revisar importes, confirmaciones, reorganizaciones o transferencias múltiples.\n\n**Entrada.** `pay_in_id`; `limit` y `cursor` como en el historial.\n\n**Respuesta.** 200 con `items`: tx_hash, log_index, importe, confirmaciones (monótonas), `reorged` y fechas.\n\n**Flujo interno.** `PayInController.transfers` → `QueryPayInUseCase.transfers` → `JpaPayInReadStore.transfers`.\n\n**Reglas de negocio e invariantes.** Una transferencia se identifica por (red, tx_hash, log_index) y su número de confirmaciones solo crece (`OnChainTransfer.updateConfirmations`).\n\n**Tablas.** Lee `transfer`.\n\n**Transacción.** Solo lectura.\n\n**Errores posibles.** 400/100 y 404/106, como en el historial."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('lista de transferencias', () => pm.expect(pm.response.json().payload.items).to.be.an('array'));"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Ejemplo real: 200 OK",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/v1/pay-ins/{{manual_id}}/transfers?limit=20",
+                "description": "**Propósito de negocio.** Ver las transferencias on-chain observadas para la dirección del pay-in.\n\n**Cuándo y por qué se usa.** Para revisar importes, confirmaciones, reorganizaciones o transferencias múltiples.\n\n**Entrada.** `pay_in_id`; `limit` y `cursor` como en el historial.\n\n**Respuesta.** 200 con `items`: tx_hash, log_index, importe, confirmaciones (monótonas), `reorged` y fechas.\n\n**Flujo interno.** `PayInController.transfers` → `QueryPayInUseCase.transfers` → `JpaPayInReadStore.transfers`.\n\n**Reglas de negocio e invariantes.** Una transferencia se identifica por (red, tx_hash, log_index) y su número de confirmaciones solo crece (`OnChainTransfer.updateConfirmations`).\n\n**Tablas.** Lee `transfer`.\n\n**Transacción.** Solo lectura.\n\n**Errores posibles.** 400/100 y 404/106, como en el historial."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "X-Correlation-Id",
+                  "value": "30592870-0542-4c7e-9b22-eb30f9a71eaa"
+                },
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"response_code\": \"000\",\n  \"response_message\": \"Successful operation\",\n  \"payload\": {\n    \"items\": [],\n    \"next_cursor\": null\n  }\n}"
+            }
+          ]
+        },
+        {
+          "id": "c5d19540-2f5b-5c60-baac-84f14d6de902",
+          "name": "2.4 Pay-in inexistente (404/106)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/pay-ins/00000000-0000-4000-8000-000000000000",
+            "description": "**Qué demuestra.** UUID válido sin orden.\n\n**Dónde se rechaza.** `JpaPayInReadStore.detail`.\n\n**Efectos.** Sin efectos persistentes: no se escribe en ninguna tabla."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 404', () => pm.response.to.have.status(404));",
+                  "pm.test('código 106', () => pm.expect(pm.response.json().response_code).to.eql('106'));",
+                  "pm.test('X-Correlation-Id coincide con el cuerpo', () => pm.expect(pm.response.headers.get('X-Correlation-Id')).to.eql(pm.response.json().payload.correlation_id));"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Ejemplo real: 404 Not Found",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/v1/pay-ins/00000000-0000-4000-8000-000000000000",
+                "description": "**Qué demuestra.** UUID válido sin orden.\n\n**Dónde se rechaza.** `JpaPayInReadStore.detail`.\n\n**Efectos.** Sin efectos persistentes: no se escribe en ninguna tabla."
+              },
+              "status": "Not Found",
+              "code": 404,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "X-Correlation-Id",
+                  "value": "84fa1e5a-7d89-4337-8dc5-7b252288d719"
+                },
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"response_code\": \"106\",\n  \"response_message\": \"Pay-in not found\",\n  \"payload\": {\n    \"error\": \"PAY_IN_NOT_FOUND\",\n    \"correlation_id\": \"84fa1e5a-7d89-4337-8dc5-7b252288d719\",\n    \"fields\": []\n  }\n}"
+            }
+          ]
+        },
+        {
+          "id": "13c9bf55-eb6b-53ad-a5f6-d738bb078c86",
+          "name": "2.5 Identificador mal formado (400/100)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/pay-ins/not-a-uuid",
+            "description": "**Qué demuestra.** El identificador debe ser un UUID.\n\n**Dónde se rechaza.** `RequestParameters.identifier` en el controlador.\n\n**Efectos.** Sin efectos persistentes: no se escribe en ninguna tabla."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 400', () => pm.response.to.have.status(400));",
+                  "pm.test('código 100', () => pm.expect(pm.response.json().response_code).to.eql('100'));",
+                  "pm.test('X-Correlation-Id coincide con el cuerpo', () => pm.expect(pm.response.headers.get('X-Correlation-Id')).to.eql(pm.response.json().payload.correlation_id));"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Ejemplo real: 400 Bad Request",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/v1/pay-ins/not-a-uuid",
+                "description": "**Qué demuestra.** El identificador debe ser un UUID.\n\n**Dónde se rechaza.** `RequestParameters.identifier` en el controlador.\n\n**Efectos.** Sin efectos persistentes: no se escribe en ninguna tabla."
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "X-Correlation-Id",
+                  "value": "f4097d6b-25e8-449c-af7d-19023c5e7111"
+                },
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"response_code\": \"100\",\n  \"response_message\": \"Invalid request\",\n  \"payload\": {\n    \"error\": \"INVALID_REQUEST\",\n    \"correlation_id\": \"f4097d6b-25e8-449c-af7d-19023c5e7111\",\n    \"fields\": [\n      \"pay_in_id\"\n    ]\n  }\n}"
+            }
+          ]
+        },
+        {
+          "id": "ae58bbe3-c776-5044-ada1-8dd7a9dd88bc",
+          "name": "2.6 Límite de página fuera de rango (400/100)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/pay-ins/{{manual_id}}/state-history?limit=101",
+            "description": "**Qué demuestra.** `limit` admite de 1 a 100.\n\n**Dónde se rechaza.** `RequestParameters.limit`.\n\n**Efectos.** Sin efectos persistentes: no se escribe en ninguna tabla."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 400', () => pm.response.to.have.status(400));",
+                  "pm.test('código 100', () => pm.expect(pm.response.json().response_code).to.eql('100'));",
+                  "pm.test('X-Correlation-Id coincide con el cuerpo', () => pm.expect(pm.response.headers.get('X-Correlation-Id')).to.eql(pm.response.json().payload.correlation_id));"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Ejemplo real: 400 Bad Request",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/v1/pay-ins/{{manual_id}}/state-history?limit=101",
+                "description": "**Qué demuestra.** `limit` admite de 1 a 100.\n\n**Dónde se rechaza.** `RequestParameters.limit`.\n\n**Efectos.** Sin efectos persistentes: no se escribe en ninguna tabla."
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "X-Correlation-Id",
+                  "value": "7f7d6b2c-fb3b-4928-9500-377323a6b419"
+                },
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"response_code\": \"100\",\n  \"response_message\": \"Invalid request\",\n  \"payload\": {\n    \"error\": \"INVALID_REQUEST\",\n    \"correlation_id\": \"7f7d6b2c-fb3b-4928-9500-377323a6b419\",\n    \"fields\": [\n      \"limit\"\n    ]\n  }\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "c082b645-c23b-518c-bdbf-879f8a3e10c9",
+      "name": "3. Eventos de custodia",
+      "description": "Webhook del proveedor de custodia. La colección firma cada cuerpo con `custody_webhook_secret`. En orden: detección, confirmaciones, duplicado, reorganización y rechazos.",
+      "item": [
+        {
+          "id": "f7a1a187-c9c6-588c-a4f7-1c0b4b20252a",
+          "name": "3.1 TRANSFER_DETECTED: transferencia detectada (3 confirmaciones)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/custody/events",
+            "description": "**Propósito de negocio.** Recibir las observaciones on-chain del custodio: transferencia detectada, nuevas confirmaciones o reorganización.\n\n**Cuándo y por qué se usa.** Lo llama el proveedor de custodia (aquí lo simula Postman). El cuerpo se firma con HMAC-SHA256 en la cabecera `X-Custody-Signature: sha256=<hex>`; el script de la colección lo hace automáticamente.\n\n**Entrada.**\n\n- `event_id`: único por proveedor; es la clave de deduplicación.\n- `event_type`: `TRANSFER_DETECTED`, `CONFIRMATIONS_UPDATED` o `TRANSFER_REORGED`.\n- `network_code`, `tx_hash`, `log_index`, `from_address`, `to_address` (la dirección de depósito), `asset_code` o `token_contract`, `amount` (unidades mínimas), `block_number`, `confirmations`.\n- `occurred_at`: momento on-chain, que decide si el pago fue a tiempo.\n- `event_at`: momento de la observación; ordena observaciones y no puede ir más de 60 s por delante del servidor. El script lo fija al enviar.\n\n**Respuesta.** 202 con `receipt_id`, `event_id` y `accepted_at`. Significa «guardado de forma duradera», no «procesado».\n\n**Flujo interno.**\n\n- `CustodySignatureAdvice` (RequestBodyAdvice), por orden: `Content-Encoding` identidad (415), tamaño ≤ 32 768 bytes (413), firma sobre los bytes crudos comparada en tiempo constante con `CustodySignatureVerifier` (401). Después vienen Jackson estricto y Bean Validation (400).\n- `CustodyEventController.ingest` → `IngestCustodyEventUseCase.ingest`: rechaza `event_at` futuro y resuelve el despliegue del activo.\n- `JpaCustodyEventRepository.accept`: si el `event_id` ya existe con el mismo hash, devuelve el recibo original; con otro hash, registra el conflicto y responde 409. Si es nuevo, registra la observación en `transfer_guard`, bloquea la dirección y guarda el evento en la bandeja de entrada.\n- Asíncrono: `CustodyEventProcessingJob` (cada 1 s) → `ProcessCustodyEventsUseCase.processDue` → `JpaCustodyEventWork.fold`. La decisión de negocio la toma `PayIn.observe`, `JournalEntry.settle` o `PayIn.recordReversal`.\n\n**Reglas de negocio e invariantes.**\n\n- Liquida solo con importe exacto, confirmaciones ≥ las requeridas por la red (12 en ETHEREUM), `occurred_at` antes de `expires_at`, una única transferencia y ningún evento pendiente, conflictivo o agotado.\n- Si no, la orden pasa a ON_HOLD con motivo (UNDERPAYMENT, OVERPAYMENT, LATE_PAYMENT, MULTIPLE_TRANSFERS, CONFLICTING_TRANSFER_FACTS, REORGANIZED).\n- Los eventos obsoletos o repetidos no hacen retroceder nada.\n- Una reorganización de una transferencia ya acreditada genera un reverso exacto; si no estaba acreditada, la orden vuelve a AWAITING_PAYMENT.\n\n**Tablas.**\n\n- Escribe en la recepción: `custody_event` (append-only), `transfer_guard`, `address_guard` y, si hay conflicto, `custody_event_conflict`.\n- Escribe en el procesamiento: `transfer`, `pay_in`, `state_history`, `outbox_notification`/`notification_delivery` y, al liquidar o revertir, `journal_entry` y `ledger_posting`.\n\n**Transacción.** La recepción es una transacción corta. Cada procesamiento es otra transacción que bloquea en orden `transfer_guard` → `address_guard` → `pay_in` → fila de trabajo, y confirma juntos estado, historial, asientos y outbox.\n\n**Transiciones de estado.** AWAITING_PAYMENT → DETECTED → CONFIRMED → SETTLED, o → ON_HOLD; SETTLED → ON_HOLD (reorg con reverso); DETECTED → AWAITING_PAYMENT (reorg sin acreditar).\n\n**Efecto financiero.** Al liquidar: débito en la cuenta de custodia y crédito en el pasivo del merchant por el importe exacto. Al revertir: las partidas opuestas. PostgreSQL impone que cada asiento esté balanceado y que haya como máximo una liquidación y un reverso por orden.\n\n**Procesos asíncronos y notificaciones.** Lotes de 20 eventos con lease de 30 s y hasta 8 intentos con reprogramación. Los agotados se recuperan con la función `redrive_custody_event`. Cada transición genera una notificación al merchant.\n\n**Errores posibles.**\n\n- 401/107: firma ausente o inválida.\n- 413/113: más de 32 768 bytes.\n- 415/100: cuerpo comprimido.\n- 400/100: JSON inválido, campo fuera de rango o `event_at` más de 60 s en el futuro.\n- 409/108: mismo `event_id` con contenido distinto.\n- 503/111: base de datos no disponible (el proveedor debe reintentar).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"event_id\":\"{{manual_key}}-detected\",\"event_type\":\"TRANSFER_DETECTED\",\"network_code\":\"ETHEREUM\",\"tx_hash\":\"{{manual_tx}}\",\"log_index\":0,\"from_address\":\"0x1111111111111111111111111111111111111111\",\"to_address\":\"{{manual_address}}\",\"asset_code\":\"USDC\",\"amount\":\"100000000\",\"block_number\":\"100\",\"confirmations\":3,\"occurred_at\":\"{{manual_created_at}}\",\"event_at\":\"{{event_at}}\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 202 Accepted', () => pm.response.to.have.status(202));",
+                  "pm.collectionVariables.set('manual_detected_body', pm.request.body.raw);",
+                  "pm.collectionVariables.set('manual_detected_receipt', pm.response.json().payload.receipt_id);"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Ejemplo real: 202 Accepted",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{base_url}}/api/v1/custody/events",
+                "description": "**Propósito de negocio.** Recibir las observaciones on-chain del custodio: transferencia detectada, nuevas confirmaciones o reorganización.\n\n**Cuándo y por qué se usa.** Lo llama el proveedor de custodia (aquí lo simula Postman). El cuerpo se firma con HMAC-SHA256 en la cabecera `X-Custody-Signature: sha256=<hex>`; el script de la colección lo hace automáticamente.\n\n**Entrada.**\n\n- `event_id`: único por proveedor; es la clave de deduplicación.\n- `event_type`: `TRANSFER_DETECTED`, `CONFIRMATIONS_UPDATED` o `TRANSFER_REORGED`.\n- `network_code`, `tx_hash`, `log_index`, `from_address`, `to_address` (la dirección de depósito), `asset_code` o `token_contract`, `amount` (unidades mínimas), `block_number`, `confirmations`.\n- `occurred_at`: momento on-chain, que decide si el pago fue a tiempo.\n- `event_at`: momento de la observación; ordena observaciones y no puede ir más de 60 s por delante del servidor. El script lo fija al enviar.\n\n**Respuesta.** 202 con `receipt_id`, `event_id` y `accepted_at`. Significa «guardado de forma duradera», no «procesado».\n\n**Flujo interno.**\n\n- `CustodySignatureAdvice` (RequestBodyAdvice), por orden: `Content-Encoding` identidad (415), tamaño ≤ 32 768 bytes (413), firma sobre los bytes crudos comparada en tiempo constante con `CustodySignatureVerifier` (401). Después vienen Jackson estricto y Bean Validation (400).\n- `CustodyEventController.ingest` → `IngestCustodyEventUseCase.ingest`: rechaza `event_at` futuro y resuelve el despliegue del activo.\n- `JpaCustodyEventRepository.accept`: si el `event_id` ya existe con el mismo hash, devuelve el recibo original; con otro hash, registra el conflicto y responde 409. Si es nuevo, registra la observación en `transfer_guard`, bloquea la dirección y guarda el evento en la bandeja de entrada.\n- Asíncrono: `CustodyEventProcessingJob` (cada 1 s) → `ProcessCustodyEventsUseCase.processDue` → `JpaCustodyEventWork.fold`. La decisión de negocio la toma `PayIn.observe`, `JournalEntry.settle` o `PayIn.recordReversal`.\n\n**Reglas de negocio e invariantes.**\n\n- Liquida solo con importe exacto, confirmaciones ≥ las requeridas por la red (12 en ETHEREUM), `occurred_at` antes de `expires_at`, una única transferencia y ningún evento pendiente, conflictivo o agotado.\n- Si no, la orden pasa a ON_HOLD con motivo (UNDERPAYMENT, OVERPAYMENT, LATE_PAYMENT, MULTIPLE_TRANSFERS, CONFLICTING_TRANSFER_FACTS, REORGANIZED).\n- Los eventos obsoletos o repetidos no hacen retroceder nada.\n- Una reorganización de una transferencia ya acreditada genera un reverso exacto; si no estaba acreditada, la orden vuelve a AWAITING_PAYMENT.\n\n**Tablas.**\n\n- Escribe en la recepción: `custody_event` (append-only), `transfer_guard`, `address_guard` y, si hay conflicto, `custody_event_conflict`.\n- Escribe en el procesamiento: `transfer`, `pay_in`, `state_history`, `outbox_notification`/`notification_delivery` y, al liquidar o revertir, `journal_entry` y `ledger_posting`.\n\n**Transacción.** La recepción es una transacción corta. Cada procesamiento es otra transacción que bloquea en orden `transfer_guard` → `address_guard` → `pay_in` → fila de trabajo, y confirma juntos estado, historial, asientos y outbox.\n\n**Transiciones de estado.** AWAITING_PAYMENT → DETECTED → CONFIRMED → SETTLED, o → ON_HOLD; SETTLED → ON_HOLD (reorg con reverso); DETECTED → AWAITING_PAYMENT (reorg sin acreditar).\n\n**Efecto financiero.** Al liquidar: débito en la cuenta de custodia y crédito en el pasivo del merchant por el importe exacto. Al revertir: las partidas opuestas. PostgreSQL impone que cada asiento esté balanceado y que haya como máximo una liquidación y un reverso por orden.\n\n**Procesos asíncronos y notificaciones.** Lotes de 20 eventos con lease de 30 s y hasta 8 intentos con reprogramación. Los agotados se recuperan con la función `redrive_custody_event`. Cada transición genera una notificación al merchant.\n\n**Errores posibles.**\n\n- 401/107: firma ausente o inválida.\n- 413/113: más de 32 768 bytes.\n- 415/100: cuerpo comprimido.\n- 400/100: JSON inválido, campo fuera de rango o `event_at` más de 60 s en el futuro.\n- 409/108: mismo `event_id` con contenido distinto.\n- 503/111: base de datos no disponible (el proveedor debe reintentar).",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"event_id\":\"{{manual_key}}-detected\",\"event_type\":\"TRANSFER_DETECTED\",\"network_code\":\"ETHEREUM\",\"tx_hash\":\"{{manual_tx}}\",\"log_index\":0,\"from_address\":\"0x1111111111111111111111111111111111111111\",\"to_address\":\"{{manual_address}}\",\"asset_code\":\"USDC\",\"amount\":\"100000000\",\"block_number\":\"100\",\"confirmations\":3,\"occurred_at\":\"{{manual_created_at}}\",\"event_at\":\"{{event_at}}\"}"
+                }
+              },
+              "status": "Accepted",
+              "code": 202,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "X-Correlation-Id",
+                  "value": "bb854113-948e-4924-a96a-aff187a971a7"
+                },
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"response_code\": \"000\",\n  \"response_message\": \"Successful operation\",\n  \"payload\": {\n    \"receipt_id\": \"d938907a-6e7d-4ad6-8248-afac8c7cc540\",\n    \"event_id\": \"manual-my67ilq7-detected\",\n    \"accepted_at\": \"2026-12-27T18:53:52.131466Z\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "id": "82e04e40-a813-5f17-bf8e-0ac26bd9a602",
+          "name": "3.2 CONFIRMATIONS_UPDATED: 12 confirmaciones",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/custody/events",
+            "description": "**Qué hace.** Lleva la transferencia al umbral de ETHEREUM (12). Si el importe es exacto y llegó a tiempo, el worker la confirma y la liquida en la misma transacción: crea el asiento y la orden pasa a SETTLED.\n\n**Detalle.** Mismo endpoint que 3.1; consulta su descripción para el flujo completo.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"event_id\":\"{{manual_key}}-confirmed\",\"event_type\":\"CONFIRMATIONS_UPDATED\",\"network_code\":\"ETHEREUM\",\"tx_hash\":\"{{manual_tx}}\",\"log_index\":0,\"from_address\":\"0x1111111111111111111111111111111111111111\",\"to_address\":\"{{manual_address}}\",\"asset_code\":\"USDC\",\"amount\":\"100000000\",\"block_number\":\"100\",\"confirmations\":12,\"occurred_at\":\"{{manual_created_at}}\",\"event_at\":\"{{event_at}}\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 202 Accepted', () => pm.response.to.have.status(202));"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Ejemplo real: 202 Accepted",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{base_url}}/api/v1/custody/events",
+                "description": "**Qué hace.** Lleva la transferencia al umbral de ETHEREUM (12). Si el importe es exacto y llegó a tiempo, el worker la confirma y la liquida en la misma transacción: crea el asiento y la orden pasa a SETTLED.\n\n**Detalle.** Mismo endpoint que 3.1; consulta su descripción para el flujo completo.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"event_id\":\"{{manual_key}}-confirmed\",\"event_type\":\"CONFIRMATIONS_UPDATED\",\"network_code\":\"ETHEREUM\",\"tx_hash\":\"{{manual_tx}}\",\"log_index\":0,\"from_address\":\"0x1111111111111111111111111111111111111111\",\"to_address\":\"{{manual_address}}\",\"asset_code\":\"USDC\",\"amount\":\"100000000\",\"block_number\":\"100\",\"confirmations\":12,\"occurred_at\":\"{{manual_created_at}}\",\"event_at\":\"{{event_at}}\"}"
+                }
+              },
+              "status": "Accepted",
+              "code": 202,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "X-Correlation-Id",
+                  "value": "c620a38a-be63-4220-994c-6511662ac0ad"
+                },
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"response_code\": \"000\",\n  \"response_message\": \"Successful operation\",\n  \"payload\": {\n    \"receipt_id\": \"4da94865-9076-4d46-8e38-8fe23f7f028a\",\n    \"event_id\": \"manual-my67ilq7-confirmed\",\n    \"accepted_at\": \"2026-12-27T18:53:52.151519Z\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "id": "dfca9212-a5de-520a-badc-dfcf8452bc8a",
+          "name": "3.3 Reenvío idéntico del mismo evento (mismo recibo)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Raw-Replay",
+                "value": "true"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/custody/events",
+            "description": "**Qué demuestra.** Reenvío byte a byte de 3.1: `custody_event` es único por (proveedor, event_id) y el hash coincide, así que se devuelve el recibo original.\n\n**Dónde se rechaza.** `JpaCustodyEventRepository.accept`.\n\n**Efectos.** Ninguno nuevo.",
+            "body": {
+              "mode": "raw",
+              "raw": "{{manual_detected_body}}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 202', () => pm.response.to.have.status(202));",
+                  "pm.test('mismo recibo', () => pm.expect(pm.response.json().payload.receipt_id).to.eql(pm.collectionVariables.get('manual_detected_receipt')));"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Ejemplo real: 202 Accepted",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "X-Raw-Replay",
+                    "value": "true"
+                  }
+                ],
+                "url": "{{base_url}}/api/v1/custody/events",
+                "description": "**Qué demuestra.** Reenvío byte a byte de 3.1: `custody_event` es único por (proveedor, event_id) y el hash coincide, así que se devuelve el recibo original.\n\n**Dónde se rechaza.** `JpaCustodyEventRepository.accept`.\n\n**Efectos.** Ninguno nuevo.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{{manual_detected_body}}"
+                }
+              },
+              "status": "Accepted",
+              "code": 202,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "X-Correlation-Id",
+                  "value": "9c6bca1f-c526-4998-b78a-a21177a9c784"
+                },
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"response_code\": \"000\",\n  \"response_message\": \"Successful operation\",\n  \"payload\": {\n    \"receipt_id\": \"d938907a-6e7d-4ad6-8248-afac8c7cc540\",\n    \"event_id\": \"manual-my67ilq7-detected\",\n    \"accepted_at\": \"2026-12-27T18:53:52.131466Z\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "id": "885c033f-8e20-57e2-b982-277d13aae3a1",
+          "name": "3.4 TRANSFER_REORGED: la transferencia sale de la cadena",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/custody/events",
+            "description": "**Qué hace.** Informa de que la transferencia ya no está en la cadena canónica. Si estaba liquidada, `PayIn.recordReversal` crea un asiento de reverso exacto (`JournalEntry.reverse`): el saldo vuelve atrás y la orden queda ON_HOLD con motivo REORGANIZED. Si no estaba liquidada, la orden vuelve a AWAITING_PAYMENT.\n\n**Tablas.** `journal_entry` y `ledger_posting` (reverso), `transfer` (`reorged = true`), `pay_in`, `state_history` (efecto REVERSAL) y `outbox_notification`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"event_id\":\"{{manual_key}}-reorg\",\"event_type\":\"TRANSFER_REORGED\",\"network_code\":\"ETHEREUM\",\"tx_hash\":\"{{manual_tx}}\",\"log_index\":0,\"from_address\":\"0x1111111111111111111111111111111111111111\",\"to_address\":\"{{manual_address}}\",\"asset_code\":\"USDC\",\"amount\":\"100000000\",\"block_number\":\"100\",\"confirmations\":0,\"occurred_at\":\"{{manual_created_at}}\",\"event_at\":\"{{event_at}}\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 202 Accepted', () => pm.response.to.have.status(202));"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Ejemplo real: 202 Accepted",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{base_url}}/api/v1/custody/events",
+                "description": "**Qué hace.** Informa de que la transferencia ya no está en la cadena canónica. Si estaba liquidada, `PayIn.recordReversal` crea un asiento de reverso exacto (`JournalEntry.reverse`): el saldo vuelve atrás y la orden queda ON_HOLD con motivo REORGANIZED. Si no estaba liquidada, la orden vuelve a AWAITING_PAYMENT.\n\n**Tablas.** `journal_entry` y `ledger_posting` (reverso), `transfer` (`reorged = true`), `pay_in`, `state_history` (efecto REVERSAL) y `outbox_notification`.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"event_id\":\"{{manual_key}}-reorg\",\"event_type\":\"TRANSFER_REORGED\",\"network_code\":\"ETHEREUM\",\"tx_hash\":\"{{manual_tx}}\",\"log_index\":0,\"from_address\":\"0x1111111111111111111111111111111111111111\",\"to_address\":\"{{manual_address}}\",\"asset_code\":\"USDC\",\"amount\":\"100000000\",\"block_number\":\"100\",\"confirmations\":0,\"occurred_at\":\"{{manual_created_at}}\",\"event_at\":\"{{event_at}}\"}"
+                }
+              },
+              "status": "Accepted",
+              "code": 202,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "X-Correlation-Id",
+                  "value": "e3bca7c4-f554-4eec-ae34-0e69ed219dc5"
+                },
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"response_code\": \"000\",\n  \"response_message\": \"Successful operation\",\n  \"payload\": {\n    \"receipt_id\": \"465ee7fe-8bb4-4fda-a09a-f48ef6f314af\",\n    \"event_id\": \"manual-my67ilq7-reorg\",\n    \"accepted_at\": \"2026-12-27T18:53:52.186263Z\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "id": "f5ed104c-9714-5e0d-9ac4-fa16d1a75896",
+          "name": "3.5 Mismo event_id con contenido distinto (409/108)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/custody/events",
+            "description": "**Qué demuestra.** El proveedor contradice un evento ya recibido.\n\n**Dónde se rechaza.** `JpaCustodyEventRepository.recordConflict`.\n\n**Efectos.** Guarda el conflicto en `custody_event_conflict` y marca la transferencia como conflictiva: la orden se retiene (CONFLICTING_TRANSFER_FACTS) y no puede liquidarse.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"event_id\":\"{{manual_key}}-detected\",\"event_type\":\"TRANSFER_DETECTED\",\"network_code\":\"ETHEREUM\",\"tx_hash\":\"{{manual_tx}}\",\"log_index\":0,\"from_address\":\"0x1111111111111111111111111111111111111111\",\"to_address\":\"{{manual_address}}\",\"asset_code\":\"USDC\",\"amount\":\"90000000\",\"block_number\":\"100\",\"confirmations\":3,\"occurred_at\":\"{{manual_created_at}}\",\"event_at\":\"{{event_at}}\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 409', () => pm.response.to.have.status(409));",
+                  "pm.test('código 108', () => pm.expect(pm.response.json().response_code).to.eql('108'));"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Ejemplo real: 409 Conflict",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{base_url}}/api/v1/custody/events",
+                "description": "**Qué demuestra.** El proveedor contradice un evento ya recibido.\n\n**Dónde se rechaza.** `JpaCustodyEventRepository.recordConflict`.\n\n**Efectos.** Guarda el conflicto en `custody_event_conflict` y marca la transferencia como conflictiva: la orden se retiene (CONFLICTING_TRANSFER_FACTS) y no puede liquidarse.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"event_id\":\"{{manual_key}}-detected\",\"event_type\":\"TRANSFER_DETECTED\",\"network_code\":\"ETHEREUM\",\"tx_hash\":\"{{manual_tx}}\",\"log_index\":0,\"from_address\":\"0x1111111111111111111111111111111111111111\",\"to_address\":\"{{manual_address}}\",\"asset_code\":\"USDC\",\"amount\":\"90000000\",\"block_number\":\"100\",\"confirmations\":3,\"occurred_at\":\"{{manual_created_at}}\",\"event_at\":\"{{event_at}}\"}"
+                }
+              },
+              "status": "Conflict",
+              "code": 409,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "X-Correlation-Id",
+                  "value": "39eec868-2c86-4c24-9559-116079884d64"
+                },
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"response_code\": \"108\",\n  \"response_message\": \"Provider event conflict\",\n  \"payload\": {\n    \"error\": \"PROVIDER_EVENT_CONFLICT\",\n    \"correlation_id\": \"39eec868-2c86-4c24-9559-116079884d64\",\n    \"fields\": []\n  }\n}"
+            }
+          ]
+        },
+        {
+          "id": "7acb172c-75e0-595e-84ab-09ba8019ffb2",
+          "name": "3.6 Firma inválida (401/107)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Invalid-Signature",
+                "value": "true"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/custody/events",
+            "description": "**Qué demuestra.** La firma no corresponde al cuerpo.\n\n**Dónde se rechaza.** `CustodySignatureVerifier` (comparación en tiempo constante).\n\n**Efectos.** Sin efectos persistentes: no se escribe en ninguna tabla.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"event_id\":\"{{manual_key}}-bad-signature\",\"event_type\":\"CONFIRMATIONS_UPDATED\",\"network_code\":\"ETHEREUM\",\"tx_hash\":\"{{manual_tx}}\",\"log_index\":0,\"from_address\":\"0x1111111111111111111111111111111111111111\",\"to_address\":\"{{manual_address}}\",\"asset_code\":\"USDC\",\"amount\":\"100000000\",\"block_number\":\"100\",\"confirmations\":30,\"occurred_at\":\"{{manual_created_at}}\",\"event_at\":\"{{event_at}}\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 401', () => pm.response.to.have.status(401));",
+                  "pm.test('código 107', () => pm.expect(pm.response.json().response_code).to.eql('107'));",
+                  "pm.test('X-Correlation-Id coincide con el cuerpo', () => pm.expect(pm.response.headers.get('X-Correlation-Id')).to.eql(pm.response.json().payload.correlation_id));"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Ejemplo real: 401 Unauthorized",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "X-Invalid-Signature",
+                    "value": "true"
+                  }
+                ],
+                "url": "{{base_url}}/api/v1/custody/events",
+                "description": "**Qué demuestra.** La firma no corresponde al cuerpo.\n\n**Dónde se rechaza.** `CustodySignatureVerifier` (comparación en tiempo constante).\n\n**Efectos.** Sin efectos persistentes: no se escribe en ninguna tabla.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"event_id\":\"{{manual_key}}-bad-signature\",\"event_type\":\"CONFIRMATIONS_UPDATED\",\"network_code\":\"ETHEREUM\",\"tx_hash\":\"{{manual_tx}}\",\"log_index\":0,\"from_address\":\"0x1111111111111111111111111111111111111111\",\"to_address\":\"{{manual_address}}\",\"asset_code\":\"USDC\",\"amount\":\"100000000\",\"block_number\":\"100\",\"confirmations\":30,\"occurred_at\":\"{{manual_created_at}}\",\"event_at\":\"{{event_at}}\"}"
+                }
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "X-Correlation-Id",
+                  "value": "3540f492-c5c2-4b5f-82d4-f7d6bdd2730f"
+                },
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"response_code\": \"107\",\n  \"response_message\": \"Invalid signature\",\n  \"payload\": {\n    \"error\": \"INVALID_SIGNATURE\",\n    \"correlation_id\": \"3540f492-c5c2-4b5f-82d4-f7d6bdd2730f\",\n    \"fields\": []\n  }\n}"
+            }
+          ]
+        },
+        {
+          "id": "33aeb0b7-e76f-5a87-834f-676819c10965",
+          "name": "3.7 Cuerpo comprimido (415/100)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Encoding",
+                "value": "gzip"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/custody/events",
+            "description": "**Qué demuestra.** Solo se acepta `Content-Encoding` identidad, para firmar exactamente los bytes recibidos.\n\n**Dónde se rechaza.** `CustodySignatureAdvice`, antes de leer el cuerpo.\n\n**Efectos.** Sin efectos persistentes: no se escribe en ninguna tabla.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"event_id\":\"{{manual_key}}-compressed\",\"event_type\":\"CONFIRMATIONS_UPDATED\",\"network_code\":\"ETHEREUM\",\"tx_hash\":\"{{manual_tx}}\",\"log_index\":0,\"from_address\":\"0x1111111111111111111111111111111111111111\",\"to_address\":\"{{manual_address}}\",\"asset_code\":\"USDC\",\"amount\":\"100000000\",\"block_number\":\"100\",\"confirmations\":30,\"occurred_at\":\"{{manual_created_at}}\",\"event_at\":\"{{event_at}}\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 415', () => pm.response.to.have.status(415));",
+                  "pm.test('código 100', () => pm.expect(pm.response.json().response_code).to.eql('100'));"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Ejemplo real: 415 Unsupported Media Type",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Encoding",
+                    "value": "gzip"
+                  }
+                ],
+                "url": "{{base_url}}/api/v1/custody/events",
+                "description": "**Qué demuestra.** Solo se acepta `Content-Encoding` identidad, para firmar exactamente los bytes recibidos.\n\n**Dónde se rechaza.** `CustodySignatureAdvice`, antes de leer el cuerpo.\n\n**Efectos.** Sin efectos persistentes: no se escribe en ninguna tabla.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"event_id\":\"{{manual_key}}-compressed\",\"event_type\":\"CONFIRMATIONS_UPDATED\",\"network_code\":\"ETHEREUM\",\"tx_hash\":\"{{manual_tx}}\",\"log_index\":0,\"from_address\":\"0x1111111111111111111111111111111111111111\",\"to_address\":\"{{manual_address}}\",\"asset_code\":\"USDC\",\"amount\":\"100000000\",\"block_number\":\"100\",\"confirmations\":30,\"occurred_at\":\"{{manual_created_at}}\",\"event_at\":\"{{event_at}}\"}"
+                }
+              },
+              "status": "Unsupported Media Type",
+              "code": 415,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "X-Correlation-Id",
+                  "value": "ea5cc765-cb4a-465e-a6f8-65ffe5041692"
+                },
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"response_code\": \"100\",\n  \"response_message\": \"Unsupported representation\",\n  \"payload\": {\n    \"error\": \"INVALID_REQUEST\",\n    \"correlation_id\": \"ea5cc765-cb4a-465e-a6f8-65ffe5041692\",\n    \"fields\": []\n  }\n}"
+            }
+          ]
+        },
+        {
+          "id": "fecb8255-b87f-554e-bdd8-374c4f541a01",
+          "name": "3.8 Cuerpo demasiado grande (413/113)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Raw-Replay",
+                "value": "true"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/custody/events",
+            "description": "**Qué demuestra.** Límite de 32 768 bytes, comprobado antes de la firma.\n\n**Dónde se rechaza.** `CustodySignatureAdvice`.\n\n**Efectos.** Sin efectos persistentes: no se escribe en ninguna tabla.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.request.body.raw = JSON.stringify({ event_id: 'manual-oversized', padding: 'x'.repeat(33000) });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 413', () => pm.response.to.have.status(413));",
+                  "pm.test('código 113', () => pm.expect(pm.response.json().response_code).to.eql('113'));"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Ejemplo real: 413 Request Entity Too Large",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "X-Raw-Replay",
+                    "value": "true"
+                  }
+                ],
+                "url": "{{base_url}}/api/v1/custody/events",
+                "description": "**Qué demuestra.** Límite de 32 768 bytes, comprobado antes de la firma.\n\n**Dónde se rechaza.** `CustodySignatureAdvice`.\n\n**Efectos.** Sin efectos persistentes: no se escribe en ninguna tabla.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{}"
+                }
+              },
+              "status": "Request Entity Too Large",
+              "code": 413,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "X-Correlation-Id",
+                  "value": "d7fb78af-215f-4bb7-9a96-cffab962744c"
+                },
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"response_code\": \"113\",\n  \"response_message\": \"Request too large\",\n  \"payload\": {\n    \"error\": \"REQUEST_TOO_LARGE\",\n    \"correlation_id\": \"d7fb78af-215f-4bb7-9a96-cffab962744c\",\n    \"fields\": []\n  }\n}"
+            }
+          ]
+        },
+        {
+          "id": "343fe23e-e11d-5860-9254-076276ab3404",
+          "name": "3.9 Campo inválido con firma válida (400/100)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/custody/events",
+            "description": "**Qué demuestra.** Con la firma válida, Bean Validation rechaza `confirmations` negativo y nombra solo ese campo.\n\n**Dónde se rechaza.** Validación posterior a la firma.\n\n**Efectos.** Sin efectos persistentes: no se escribe en ninguna tabla.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"event_id\":\"{{manual_key}}-invalid-field\",\"event_type\":\"CONFIRMATIONS_UPDATED\",\"network_code\":\"ETHEREUM\",\"tx_hash\":\"{{manual_tx}}\",\"log_index\":0,\"from_address\":\"0x1111111111111111111111111111111111111111\",\"to_address\":\"{{manual_address}}\",\"asset_code\":\"USDC\",\"amount\":\"100000000\",\"block_number\":\"100\",\"confirmations\":-1,\"occurred_at\":\"{{manual_created_at}}\",\"event_at\":\"{{event_at}}\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 400', () => pm.response.to.have.status(400));",
+                  "pm.test('código 100', () => pm.expect(pm.response.json().response_code).to.eql('100'));",
+                  "pm.test('X-Correlation-Id coincide con el cuerpo', () => pm.expect(pm.response.headers.get('X-Correlation-Id')).to.eql(pm.response.json().payload.correlation_id));",
+                  "pm.test('nombra confirmations', () => pm.expect(pm.response.json().payload.fields).to.eql(['confirmations']));"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Ejemplo real: 400 Bad Request",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{base_url}}/api/v1/custody/events",
+                "description": "**Qué demuestra.** Con la firma válida, Bean Validation rechaza `confirmations` negativo y nombra solo ese campo.\n\n**Dónde se rechaza.** Validación posterior a la firma.\n\n**Efectos.** Sin efectos persistentes: no se escribe en ninguna tabla.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"event_id\":\"{{manual_key}}-invalid-field\",\"event_type\":\"CONFIRMATIONS_UPDATED\",\"network_code\":\"ETHEREUM\",\"tx_hash\":\"{{manual_tx}}\",\"log_index\":0,\"from_address\":\"0x1111111111111111111111111111111111111111\",\"to_address\":\"{{manual_address}}\",\"asset_code\":\"USDC\",\"amount\":\"100000000\",\"block_number\":\"100\",\"confirmations\":-1,\"occurred_at\":\"{{manual_created_at}}\",\"event_at\":\"{{event_at}}\"}"
+                }
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "X-Correlation-Id",
+                  "value": "8b1bfb98-e5f1-4f99-a235-197fd4c6da55"
+                },
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"response_code\": \"100\",\n  \"response_message\": \"Invalid request\",\n  \"payload\": {\n    \"error\": \"INVALID_REQUEST\",\n    \"correlation_id\": \"8b1bfb98-e5f1-4f99-a235-197fd4c6da55\",\n    \"fields\": [\n      \"confirmations\"\n    ]\n  }\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "6f0a71e0-7f24-5f05-be1d-1e40005748f2",
+      "name": "4. Saldos del merchant",
+      "description": "Saldo calculado desde el libro mayor de doble entrada.",
+      "item": [
+        {
+          "id": "83319307-9100-52ee-8c74-8294aac8abf1",
+          "name": "4.1 Saldo USDC del merchant",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/merchants/{{merchant_id}}/balances/USDC",
+            "description": "**Propósito de negocio.** Consultar el saldo acreditado de un merchant en un activo.\n\n**Cuándo y por qué se usa.** Para conciliar cobros liquidados con el merchant.\n\n**Entrada.** `merchant_id` y `asset_code` (USDC o USDT) en la ruta.\n\n**Respuesta.** 200 con `balance` (unidades mínimas, cadena decimal), `decimals` y `asset_code`.\n\n**Flujo interno.** `MerchantBalanceController.balance` → `QueryMerchantBalanceUseCase.balance` → `MerchantDirectory.exists`, `AssetRegistry.maximumDecimals` y `JournalQuery.findLiabilityNets` (`JpaJournalQuery`) → `MerchantBalance.aggregate`.\n\n**Reglas de negocio e invariantes.** El libro mayor es la única fuente de saldos: no existe una columna de saldo. Se suman los créditos menos los débitos de las cuentas de pasivo del merchant de todos los despliegues del activo, reescalando al mayor número de decimales con aritmética entera exacta (BigInteger).\n\n**Tablas.** Lee `merchant`, `asset_network`, `ledger_account` y `ledger_posting`.\n\n**Transacción.** Solo lectura.\n\n**Efecto financiero.** Ninguno (consulta).\n\n**Errores posibles.** 404/102 si el merchant no existe; 404/112 si el activo no está registrado."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "console.log('Saldo USDC (unidades mínimas):', pm.response.json().payload.balance);",
+                  "pm.test('saldo entero no negativo', () => pm.expect(pm.response.json().payload.balance).to.match(/^[0-9]+$/));"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Ejemplo real: 200 OK",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/v1/merchants/{{merchant_id}}/balances/USDC",
+                "description": "**Propósito de negocio.** Consultar el saldo acreditado de un merchant en un activo.\n\n**Cuándo y por qué se usa.** Para conciliar cobros liquidados con el merchant.\n\n**Entrada.** `merchant_id` y `asset_code` (USDC o USDT) en la ruta.\n\n**Respuesta.** 200 con `balance` (unidades mínimas, cadena decimal), `decimals` y `asset_code`.\n\n**Flujo interno.** `MerchantBalanceController.balance` → `QueryMerchantBalanceUseCase.balance` → `MerchantDirectory.exists`, `AssetRegistry.maximumDecimals` y `JournalQuery.findLiabilityNets` (`JpaJournalQuery`) → `MerchantBalance.aggregate`.\n\n**Reglas de negocio e invariantes.** El libro mayor es la única fuente de saldos: no existe una columna de saldo. Se suman los créditos menos los débitos de las cuentas de pasivo del merchant de todos los despliegues del activo, reescalando al mayor número de decimales con aritmética entera exacta (BigInteger).\n\n**Tablas.** Lee `merchant`, `asset_network`, `ledger_account` y `ledger_posting`.\n\n**Transacción.** Solo lectura.\n\n**Efecto financiero.** Ninguno (consulta).\n\n**Errores posibles.** 404/102 si el merchant no existe; 404/112 si el activo no está registrado."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "X-Correlation-Id",
+                  "value": "a5f07437-ee74-4b92-97ff-3232e6ce306c"
+                },
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"response_code\": \"000\",\n  \"response_message\": \"Successful operation\",\n  \"payload\": {\n    \"merchant_id\": \"11111111-1111-4111-8111-111111111111\",\n    \"asset_code\": \"USDC\",\n    \"balance\": \"676500000\",\n    \"decimals\": 6\n  }\n}"
+            }
+          ]
+        },
+        {
+          "id": "725888ad-415c-5075-9257-d56ac596579b",
+          "name": "4.2 Merchant inexistente (404/102)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/merchants/00000000-0000-4000-8000-000000000000/balances/USDC",
+            "description": "**Qué demuestra.** Merchant no registrado.\n\n**Dónde se rechaza.** `QueryMerchantBalanceUseCase`.\n\n**Efectos.** Sin efectos persistentes: no se escribe en ninguna tabla."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 404', () => pm.response.to.have.status(404));",
+                  "pm.test('código 102', () => pm.expect(pm.response.json().response_code).to.eql('102'));",
+                  "pm.test('X-Correlation-Id coincide con el cuerpo', () => pm.expect(pm.response.headers.get('X-Correlation-Id')).to.eql(pm.response.json().payload.correlation_id));"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Ejemplo real: 404 Not Found",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/v1/merchants/00000000-0000-4000-8000-000000000000/balances/USDC",
+                "description": "**Qué demuestra.** Merchant no registrado.\n\n**Dónde se rechaza.** `QueryMerchantBalanceUseCase`.\n\n**Efectos.** Sin efectos persistentes: no se escribe en ninguna tabla."
+              },
+              "status": "Not Found",
+              "code": 404,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "X-Correlation-Id",
+                  "value": "45eadca8-e352-46b6-8352-0b316d07c53b"
+                },
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"response_code\": \"102\",\n  \"response_message\": \"Merchant not found\",\n  \"payload\": {\n    \"error\": \"MERCHANT_NOT_FOUND\",\n    \"correlation_id\": \"45eadca8-e352-46b6-8352-0b316d07c53b\",\n    \"fields\": []\n  }\n}"
+            }
+          ]
+        },
+        {
+          "id": "a6e6e3aa-075b-544e-b823-f6226527e918",
+          "name": "4.3 Activo no registrado (404/112)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/merchants/{{merchant_id}}/balances/DAI",
+            "description": "**Qué demuestra.** DAI no existe en el registro de activos.\n\n**Dónde se rechaza.** `AssetRegistry.maximumDecimals`.\n\n**Efectos.** Sin efectos persistentes: no se escribe en ninguna tabla."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 404', () => pm.response.to.have.status(404));",
+                  "pm.test('código 112', () => pm.expect(pm.response.json().response_code).to.eql('112'));",
+                  "pm.test('X-Correlation-Id coincide con el cuerpo', () => pm.expect(pm.response.headers.get('X-Correlation-Id')).to.eql(pm.response.json().payload.correlation_id));"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Ejemplo real: 404 Not Found",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/v1/merchants/{{merchant_id}}/balances/DAI",
+                "description": "**Qué demuestra.** DAI no existe en el registro de activos.\n\n**Dónde se rechaza.** `AssetRegistry.maximumDecimals`.\n\n**Efectos.** Sin efectos persistentes: no se escribe en ninguna tabla."
+              },
+              "status": "Not Found",
+              "code": 404,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "X-Correlation-Id",
+                  "value": "a0d1005b-2615-49cf-9226-fcfbcb22e93f"
+                },
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"response_code\": \"112\",\n  \"response_message\": \"Resource not found\",\n  \"payload\": {\n    \"error\": \"RESOURCE_NOT_FOUND\",\n    \"correlation_id\": \"a0d1005b-2615-49cf-9226-fcfbcb22e93f\",\n    \"fields\": []\n  }\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ee59d123-c8e4-5804-ba91-7c4e07cec1d1",
+      "name": "5. Contrato y operación",
+      "description": "Contrato OpenAPI y endpoints de Actuator en el puerto de gestión.",
+      "item": [
+        {
+          "id": "c4b7addd-1784-505c-8463-49da881b46da",
+          "name": "5.1 Contrato OpenAPI",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/openapi.yaml",
+            "description": "**Propósito.** Descargar el contrato canónico de la API (`api/openapi.yaml`), servido por `OpenApiController`.\n\n**Uso.** Importarlo en herramientas o comparar versiones."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Ejemplo real: 200 OK",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/openapi.yaml",
+                "description": "**Propósito.** Descargar el contrato canónico de la API (`api/openapi.yaml`), servido por `OpenApiController`.\n\n**Uso.** Importarlo en herramientas o comparar versiones."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "yaml",
+              "header": [
+                {
+                  "key": "X-Correlation-Id",
+                  "value": "bc42b588-a0fd-4058-b888-5d569d7509dc"
+                },
+                {
+                  "key": "Content-Type",
+                  "value": "application/yaml"
+                }
+              ],
+              "body": "openapi: 3.0.3\ninfo:\n  title: TumiPay simulated stablecoin pay-ins\n  version: 0.1.0\n  description: |\n    Implemented local evaluation contract. Synthetic data only.\n    Never send real funds. No user authentication; merchant_id is not authorization.\n    Private evaluation deployment only. All monetary fields are integer strings.\n    Success is response_code \"000\" and response_message \"Successful o\n# … (contrato completo en api/openapi.yaml)"
+            }
+          ]
+        },
+        {
+          "id": "2dab1c46-5397-5435-bc42-ff53c9358768",
+          "name": "5.2 Salud de la aplicación",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{management_url}}/actuator/health",
+            "description": "**Propósito.** Comprobación de vida y disponibilidad (Spring Boot Actuator) en el puerto de gestión 8081, separado de la API.\n\n**Respuesta.** `UP` si la aplicación y PostgreSQL responden."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('UP', () => pm.expect(pm.response.json().status).to.eql('UP'));"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Ejemplo real: 200 OK",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{management_url}}/actuator/health",
+                "description": "**Propósito.** Comprobación de vida y disponibilidad (Spring Boot Actuator) en el puerto de gestión 8081, separado de la API.\n\n**Respuesta.** `UP` si la aplicación y PostgreSQL responden."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/vnd.spring-boot.actuator.v3+json"
+                }
+              ],
+              "body": "{\n  \"status\": \"UP\",\n  \"groups\": [\n    \"liveness\",\n    \"readiness\"\n  ]\n}"
+            }
+          ]
+        },
+        {
+          "id": "c2fe62d5-e57d-5744-a5dc-a18f373b25fe",
+          "name": "5.3 Notificaciones pendientes",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{management_url}}/actuator/metrics/tumipay.notifications?tag=status:pending",
+            "description": "**Propósito.** Tamaño de la cola de webhooks por estado (`pending`, `failed`, `delivered`…), calculado por `JpaOperationalBacklog`.\n\n**Uso.** Alertar si crece la cola o aparecen fallidas."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Ejemplo real: 200 OK",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{management_url}}/actuator/metrics/tumipay.notifications?tag=status:pending",
+                "description": "**Propósito.** Tamaño de la cola de webhooks por estado (`pending`, `failed`, `delivered`…), calculado por `JpaOperationalBacklog`.\n\n**Uso.** Alertar si crece la cola o aparecen fallidas."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/vnd.spring-boot.actuator.v3+json"
+                }
+              ],
+              "body": "{\n  \"name\": \"tumipay.notifications\",\n  \"measurements\": [\n    {\n      \"statistic\": \"VALUE\",\n      \"value\": 3.0\n    }\n  ],\n  \"availableTags\": []\n}"
+            }
+          ]
+        },
+        {
+          "id": "9998f833-3b12-589b-839c-f2bea66f22b3",
+          "name": "5.4 Antigüedad de la notificación pendiente más antigua",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{management_url}}/actuator/metrics/tumipay.notifications.oldest.pending.age",
+            "description": "**Propósito.** Segundos que lleva esperando la entrega pendiente más antigua; sirve para detectar colas atascadas."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Ejemplo real: 200 OK",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{management_url}}/actuator/metrics/tumipay.notifications.oldest.pending.age",
+                "description": "**Propósito.** Segundos que lleva esperando la entrega pendiente más antigua; sirve para detectar colas atascadas."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/vnd.spring-boot.actuator.v3+json"
+                }
+              ],
+              "body": "{\n  \"name\": \"tumipay.notifications.oldest.pending.age\",\n  \"baseUnit\": \"seconds\",\n  \"measurements\": [\n    {\n      \"statistic\": \"VALUE\",\n      \"value\": 27.0\n    }\n  ],\n  \"availableTags\": []\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "4eae9c29-ec77-5532-ab60-0b60283ab573",
+      "name": "6. Merchant de demostración (solo simulación)",
+      "description": "Herramientas del receptor local para observar los webhooks. No son parte de la API.",
+      "item": [
+        {
+          "id": "4033c1b6-e964-50e9-8877-119fd344c9d7",
+          "name": "6.1 Webhooks recibidos por el merchant de demostración",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{receiver_url}}/notifications",
+            "description": "**Qué es.** Receptor HTTP de demostración (`deployment/merchant-receiver`). No forma parte de la API de TumiPay: hace de merchant en local y solo existe con `--profile simulation`.\n\n**Respuesta.** `notifications` (pay_in_id, sequence, notification_id, state…), `rejected_signatures` (firmas `X-TumiPay-Signature` inválidas) y `failures_remaining`.\n\n**Flujo que lo alimenta.** `NotificationDispatchJob` → `DispatchNotificationsUseCase` → `RestClientMerchantWebhookSender`, que firma con HMAC-SHA256 el cuerpo exacto y envía `X-Notification-Id`. La entrega es al menos una vez y en orden por pay-in."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('firmas válidas', () => pm.expect(pm.response.json().rejected_signatures).to.eql(0));"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Ejemplo real: 200 OK",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{receiver_url}}/notifications",
+                "description": "**Qué es.** Receptor HTTP de demostración (`deployment/merchant-receiver`). No forma parte de la API de TumiPay: hace de merchant en local y solo existe con `--profile simulation`.\n\n**Respuesta.** `notifications` (pay_in_id, sequence, notification_id, state…), `rejected_signatures` (firmas `X-TumiPay-Signature` inválidas) y `failures_remaining`.\n\n**Flujo que lo alimenta.** `NotificationDispatchJob` → `DispatchNotificationsUseCase` → `RestClientMerchantWebhookSender`, que firma con HMAC-SHA256 el cuerpo exacto y envía `X-Notification-Id`. La entrega es al menos una vez y en orden por pay-in."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"accepted\": 71,\n  \"duplicates\": 0,\n  \"rejected_signatures\": 0,\n  \"failures_injected\": 3,\n  \"failures_remaining\": 0,\n  \"notifications\": [\n    {\n      \"notification_id\": \"b848aed7-0133-4499-b965-34e2a4a9ecba\",\n      \"pay_in_id\": \"3f463d91-4d7a-4777-9b71-7536aa534d37\",\n      \"sequence\": 1,\n      \"state\": \"CREATED\",\n      \"reasons\": [],\n      \"occurred_at\": \"2026-12-27T18:51:47.722589Z\",\n      \"asset_code\": \"USDC\",\n      \"expected_amount\": \"100000000\",\n      \"decimals\": 6,\n      \"financial_effect\": \"NONE\"\n    },\n    {\n      \"notification_id\": \"30d78f97-ec87-4200-acae-e867051d0a2a\",\n      \"pay_in_id\": \"3f463d91-4d7a-4777-9b71-7536aa534d37\",\n      \"sequence\": 2,\n      \"state\": \"AWAITING_PAYMENT\",\n      \"reasons\": [],\n      \"occurred_at\": \"2026-12-27T18:51:47.733196Z\",\n      \"asset_code\": \"USDC\",\n      \"expected_amount\": \"100000000\",\n      \"decimals\": 6,\n      \"financial_effect\": \"NONE\"\n    }\n  ]\n}"
+            }
+          ]
+        },
+        {
+          "id": "ed2fad95-51c7-5631-badc-9d22463617a3",
+          "name": "6.2 Inyectar fallos en las siguientes entregas",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{receiver_url}}/control/failures?count=1&status=503",
+            "description": "**Qué es.** Receptor HTTP de demostración (`deployment/merchant-receiver`). No forma parte de la API de TumiPay: hace de merchant en local y solo existe con `--profile simulation`.\n\n**Uso.** `count` respuestas con `status` para las siguientes entregas: 5xx/408/429 se reintentan con backoff; otros 4xx son fallos permanentes que necesitan `redrive_notification`."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Ejemplo real: 204 No Content",
+              "originalRequest": {
+                "method": "POST",
+                "header": [],
+                "url": "{{receiver_url}}/control/failures?count=1&status=503",
+                "description": "**Qué es.** Receptor HTTP de demostración (`deployment/merchant-receiver`). No forma parte de la API de TumiPay: hace de merchant en local y solo existe con `--profile simulation`.\n\n**Uso.** `count` respuestas con `status` para las siguientes entregas: 5xx/408/429 se reintentan con backoff; otros 4xx son fallos permanentes que necesitan `redrive_notification`."
+              },
+              "status": "No Content",
+              "code": 204,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-type",
+                  "value": "application/json"
+                }
+              ],
+              "body": ""
+            }
+          ]
+        },
+        {
+          "id": "49badacf-8b5f-5ae2-b76b-79dcec94f4ac",
+          "name": "6.3 Reiniciar el receptor",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{receiver_url}}/control/reset",
+            "description": "**Qué es.** Receptor HTTP de demostración (`deployment/merchant-receiver`). No forma parte de la API de TumiPay: hace de merchant en local y solo existe con `--profile simulation`.\n\n**Uso.** Vacía las notificaciones, los fallos inyectados y los contadores."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Ejemplo real: 204 No Content",
+              "originalRequest": {
+                "method": "POST",
+                "header": [],
+                "url": "{{receiver_url}}/control/reset",
+                "description": "**Qué es.** Receptor HTTP de demostración (`deployment/merchant-receiver`). No forma parte de la API de TumiPay: hace de merchant en local y solo existe con `--profile simulation`.\n\n**Uso.** Vacía las notificaciones, los fallos inyectados y los contadores."
+              },
+              "status": "No Content",
+              "code": 204,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-type",
+                  "value": "application/json"
+                }
+              ],
+              "body": ""
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

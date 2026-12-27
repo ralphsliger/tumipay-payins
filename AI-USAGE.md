@@ -25,6 +25,7 @@ The summary below covers what the agent generated, what was corrected and how ea
 | 10 Structure | Responsibility packages in every module, `persistence` module rename, custody HMAC moved into a scoped `RequestBodyAdvice`, centralized JSON naming, Lombok constructors, per-operation use cases, integration tests under `src/test` by tag, egress decompression disabled | 699 tests; golden payload bytes; ArchUnit package rules; clean checkout; Newman |
 | Acceptance remediation | Independent end-to-end acceptance run over HTTP and SQL; fixes for its three findings: equal-time confirmations, worker failure logging, immutability messages (migration `V7`) | 716 tests; findings reproduced on the previous version and resolved after upgrading the same database; Newman |
 | Pre-submission review | Dependency advisory review with compatible HttpClient, HttpCore and Log4j API upgrades; an architecture rule against server-rendered views and event streams; README corrected against the code and rewritten in Spanish; compliance check against the assessment | Trivy rescan of the application JAR (7 advisories down to 3); 717 tests; architecture rule probed with a violating class; clean checkout; Newman |
+| Postman deliverables | A documented manual API collection with recorded example responses; the business-flow collection refactored into independent scenarios with per-scenario balance baselines, plus unsupported pair, reorganization before settlement and balance reconciliation scenarios; README walkthrough | OpenAPI operation coverage check; every scenario run alone; complete Newman run from a clean checkout |
 
 ## What was corrected
 These are mistakes made by the agent or found in its output, all corrected forward without rewriting history:
@@ -47,6 +48,9 @@ These are mistakes made by the agent or found in its output, all corrected forwa
 - **Pre-submission review.**
   - The README misdescribed three behaviors. It said HTTP threads only store data, but creation calls the custody provider synchronously. It showed held orders returning to `AWAITING_PAYMENT`, but they return to `ON_HOLD` in the same transaction. And it implied a resolution mechanism for held orders that does not exist. All three were corrected against the code.
   - A first lockfile regeneration also locked unrelated build-tool classpaths, and a manual correction then left one partially locked. The locked gate caught both, and the final lockfiles change only the upgraded artifacts.
+- **Postman deliverables review.**
+  - The generated unsupported-pair scenario first assumed USDT on Polygon was disabled, and that an unknown network failed schema validation with 400. Against the running service, all four local pairs are registered and an unknown network is answered 422/101. The scenarios were corrected to the observed behavior.
+  - A quoting error in one generated test name broke a script; the folder run exposed it and it was fixed before commit.
 - **Acceptance findings.** The final end-to-end run, by the agent, found three issues that earlier tests had not:
   - confirmation updates sharing one `event_at` with different counts held valid payments as conflicting (the earlier specified rule, now replaced);
   - transient worker failures were logged as unexpected errors;

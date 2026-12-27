@@ -130,7 +130,7 @@ flowchart TB
 | Pruebas | JUnit 5, Mockito, AssertJ, ArchUnit, Testcontainers, JaCoCo |
 | Calidad | Checkstyle, google-java-format (Spotless), bloqueo de dependencias |
 | Contratos | OpenAPI 3.0.3 (lint con Redocly), OpenSpec 2.4.1 |
-| Entrega | Docker Compose, colección Postman con Newman |
+| Entrega | Docker Compose, colecciones Postman (manual y E2E) con Newman |
 
 ### Estructura del proyecto
 ```text
@@ -145,7 +145,7 @@ infrastructure/driven-adapters/
 deployment/                               Dockerfiles, roles de base de datos, receptor de demo
 api/openapi.yaml                          contrato HTTP
 openspec/changes/stablecoin-payins/       especificación funcional
-postman/                                  colección, entorno sintético y script de Newman
+postman/                                  colecciones manual y E2E, entorno sintético y script de Newman
 ```
 
 ---
@@ -515,27 +515,61 @@ El [contrato OpenAPI](api/openapi.yaml) es la definición oficial; el servicio t
 ## 7. Pruebas y calidad
 
 ### Postman y Newman
-`postman/` contiene la colección (14 carpetas y 98 peticiones con aserciones), un entorno sintético y `run-newman.sh`. Un script previo firma cada evento de custodia, y las peticiones que dependen de los workers repiten la consulta hasta ver el estado esperado.
+`postman/` contiene dos colecciones que comparten un entorno sintético (`local-synthetic.postman_environment.json`) y el script `run-newman.sh`:
 
-**Ejecución manual.**
-1. Importa los dos archivos JSON.
-2. En el entorno, pon tu `CUSTODY_WEBHOOK_SECRET` en `custody_webhook_secret`, y en `webhook_host` un host incluido en `WEBHOOK_ALLOWED_HOSTS`.
-3. Ejecuta primero la carpeta `00` (preparación). La `01` recorre el pago de 100 USDC completo (creación, detección, confirmación, liquidación, notificaciones y saldo), y la `08` añade la reorganización y el reverso.
+| Colección | Para qué sirve |
+|---|---|
+| `tumipay-api-manual.postman_collection.json` — *TumiPay - API Manual* | Explorar la API. Tiene 34 peticiones por capacidad (creación, consulta, eventos de custodia, saldos, operación y receptor de demo), con casos de éxito y de error y respuestas de ejemplo reales. Cada petición explica su flujo interno, las tablas que toca, la transacción, las transiciones, el efecto financiero y los errores. |
+| `tumipay-business-flows-e2e.postman_collection.json` — *TumiPay - Business Flows E2E* | Validar flujos de negocio. Tiene 17 escenarios independientes con aserciones: cada uno toma su propia línea base de saldo y genera sus propias claves, `event_id`, hashes y marcas de tiempo. |
 
-**Ejecución completa.** Necesita un stack recién arrancado con `NOTIFICATION_EGRESS_MODE=SIMULATION`, porque los escenarios comprueban los contadores del receptor:
-```bash
-docker compose --profile simulation up --build -d
-postman/run-newman.sh
-```
-El script ejecuta las carpetas 00 a 12, hace el redrive del operador que necesita el escenario 12 y ejecuta la carpeta 13. Termina con error ante cualquier aserción fallida. El secreto solo se escribe en un archivo temporal con permisos `0600`.
+Las dos colecciones firman automáticamente cada `POST /api/v1/custody/events` con HMAC-SHA256 sobre el cuerpo exacto. Las peticiones que dependen de los workers consultan una vez por segundo, con un máximo de intentos, hasta ver el estado esperado.
+
+**Preparar Postman.**
+1. Arranca el stack en modo simulación (sección 3): `docker compose --profile simulation up --build -d`.
+2. Importa las dos colecciones y el entorno, y selecciona el entorno *TumiPay local (sintético)*.
+3. En el entorno, copia en `custody_webhook_secret` el valor de `CUSTODY_WEBHOOK_SECRET` de tu `.env`. Comprueba también que `webhook_host` figura en `WEBHOOK_ALLOWED_HOSTS`. No guardes el secreto en Git.
+
+**Peticiones sueltas.** En la colección manual, envía primero `1.1 Crear pay-in de 100 USDC`: guarda el `pay_in_id`, la dirección y un `tx_hash` para el resto. Después envía cualquier petición en el orden numerado.
+
+**Primer recorrido (colección manual).**
+
+| Paso | Petición | Qué observar |
+|---|---|---|
+| 1. Crear un pay-in de 100 USDC | `1.1` | 201, estado `AWAITING_PAYMENT` |
+| 2. Obtener la dirección de depósito | respuesta de `1.1` o `2.1` | `deposit_address` e instrucciones de pago |
+| 3. Simular la transferencia | `3.1` | 202 con `receipt_id` |
+| 4. Ver DETECTED | `2.1` | `state: DETECTED` (repite si aún no cambió) |
+| 5. Simular confirmaciones suficientes | `3.2` | 202 |
+| 6. Ver SETTLED | `2.1`, `2.2` | `SETTLED`; el historial muestra `financial_effect: SETTLEMENT` |
+| 7. Verificar el saldo | `4.1` | saldo anterior + `100000000` |
+| 8. Simular una reorganización | `3.4` | 202 |
+| 9. Ver el reverso y ON_HOLD | `2.1`, `2.2`, `4.1` | `ON_HOLD` con `REORGANIZED`, efecto `REVERSAL` y el saldo vuelve a su valor anterior |
+| 10. Ver los webhooks del comercio | `6.1` | una notificación firmada por transición, en orden |
+
+**Escenarios completos (Collection Runner).** En la colección E2E, clic derecho sobre una carpeta → *Run folder*. Cada carpeta funciona sola; la descripción de cada una explica su objetivo, sus precondiciones, la secuencia, las transiciones, el efecto financiero, las notificaciones y cómo interpretar el resultado. Excepción: la carpeta 16 necesita antes el redrive manual del operador (SQL en su descripción) sobre la notificación que falla en la 15.
 
 | Carpetas | Escenarios |
 |---|---|
-| 00–02 | Preparación, ciclo completo, repetición idempotente y eventos duplicados |
-| 03–04 | Errores de validación y de firma; eventos desordenados y confirmaciones con el mismo instante |
-| 05–07 | Pago menor, pago mayor, varias transferencias |
-| 08–10 | Reorganización y reverso, evento en conflicto, expiración y pago tardío |
-| 11–13 | Reintentos de webhooks, fallo definitivo, recuperación tras redrive |
+| 00–02 | Comprobación del entorno; ciclo completo con liquidación y webhooks; creación idempotente y eventos duplicados |
+| 03–05 | Validación, firma y paginación; activo o red no soportados; eventos desordenados y confirmaciones repetidas |
+| 06–09 | Pago menor; pago mayor; varias transferencias; expiración y pago tardío |
+| 10–13 | Reorganización antes de liquidar; reorganización con reverso; evento en conflicto; conciliación del saldo |
+| 14–16 | Reintentos de webhooks; fallo definitivo; recuperación tras el redrive |
+
+**Newman.**
+```bash
+postman/run-newman.sh                                   # E2E completa, redrive automático y colección manual
+postman/run-newman.sh "11 Reorganización después de liquidar, con reverso"   # un solo escenario
+```
+El script lee el secreto de `.env` y lo escribe solo en un archivo temporal con permisos `0600`. Termina con error ante cualquier aserción fallida.
+
+**Inspeccionar los resultados.**
+- **Base de datos:** `docker compose exec postgres psql -U tumipay_migration -d tumipay`, con las consultas de la sección 5 (`state_history`, `journal_entry`/`ledger_posting`, `notification_delivery`).
+- **Webhooks:** `GET http://localhost:8090/notifications` (petición `6.1`).
+- **Logs:** `docker compose logs -f application`.
+- **Métricas:** `5.3` y `5.4`.
+
+**Qué no demuestra Postman.** Las peticiones son secuenciales. Por eso no prueban la seguridad ante concurrencia, la integridad impuesta por PostgreSQL ni la recuperación tras caídas; eso lo cubren las pruebas de integración descritas a continuación.
 
 ### Pruebas automatizadas
 ```bash
