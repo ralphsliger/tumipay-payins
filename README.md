@@ -617,7 +617,7 @@ Checkout limpio del commit de este README, 2026-12-21:
 - **Gate completo:** correcto, con 717 pruebas (609 unitarias, HTTP y de arquitectura, y 108 contra PostgreSQL) y 0 fallos u omitidas.
 - **Cobertura:** 92,85 % de instrucciones y 81,66 % de ramas.
 - **Contratos:** OpenSpec estricto y lint de OpenAPI, correctos.
-- **Newman** en un stack nuevo: 191/191 aserciones en las carpetas 00–12 y 4/4 en la 13.
+- **Newman** desde un checkout limpio y un stack nuevo (2026-12-27): 290/290 aserciones en los escenarios E2E 00–15, 4/4 en la carpeta 16 tras el redrive y 76/76 en la colección manual. También se ejecutó cada escenario por separado y el recorrido de la sección «Primer recorrido».
 - **Aceptación final previa:** creación y eventos concurrentes por HTTP, caída forzada del proceso con trabajo pendiente y conciliación SQL. Esta última comprobó que los débitos igualan a los créditos, que no hay liquidaciones duplicadas, que el saldo del ledger coincide con el de la API y que cada notificación se entregó una vez.
 
 ---
