@@ -63,3 +63,7 @@
 - [x] 12.1 Upgrade HttpClient, HttpCore and Log4j API to compatible patched releases, guard the remaining Spring Framework advisory preconditions with an architecture rule and rescan.
 - [x] 12.2 Correct the README against the implementation (synchronous address allocation, ON_HOLD semantics, held-order resolution, delivery guarantees, signature scope) and publish it in Spanish.
 - [x] 12.3 Run the full gate, Newman and a clean-checkout verification.
+## 13. Postman deliverables review — dependent on 12
+- [ ] 13.1 Split the Postman deliverables into a manual API collection covering every OpenAPI operation with grounded descriptions and recorded examples, and independent business-flow scenarios with per-scenario balance baselines, generated identifiers and bounded polling; keep every previous assertion; no business behavior change.
+- [ ] 13.2 Document both collections, the runner and a first-time walkthrough in the README.
+- [ ] 13.3 Verify OpenAPI coverage, individual scenario runs and the complete Newman run from a clean checkout.
