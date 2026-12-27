@@ -51,6 +51,18 @@ public final class AddressAllocationRepository {
     this.leaseDuration = leaseDuration;
   }
 
+  public void schedule(UUID payInId, Instant firstAttemptAt) {
+    entityManager
+        .createNativeQuery(
+            """
+            INSERT INTO address_request(pay_in_id, provider_request_id, status, next_attempt_at)
+            VALUES (:id, :id, 'PENDING', :due)
+            """)
+        .setParameter("id", payInId)
+        .setParameter("due", firstAttemptAt)
+        .executeUpdate();
+  }
+
   public AllocationClaim claim(UUID payInId) {
     Row row = lock(payInId);
     CreationRecord creation = creation(payInId);

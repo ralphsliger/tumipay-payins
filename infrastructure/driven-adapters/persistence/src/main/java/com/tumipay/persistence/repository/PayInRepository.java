@@ -10,6 +10,7 @@ import com.tumipay.persistence.entity.PayInEntity;
 import com.tumipay.persistence.mapper.PayInEntityMapper;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -67,5 +68,18 @@ public final class PayInRepository {
             row ->
                 new DepositAddress(
                     payInId, (String) row[0], new ChainAddress((String) row[1], (String) row[2])));
+  }
+
+  public List<UUID> findExpiredUnpaid(Instant now, int limit) {
+    return entityManager
+        .createNativeQuery(
+            """
+            SELECT id FROM pay_in WHERE state IN ('CREATED', 'AWAITING_PAYMENT')
+            AND expires_at <= :now ORDER BY expires_at, id LIMIT :limit
+            """,
+            UUID.class)
+        .setParameter("now", now)
+        .setParameter("limit", limit)
+        .getResultList();
   }
 }
