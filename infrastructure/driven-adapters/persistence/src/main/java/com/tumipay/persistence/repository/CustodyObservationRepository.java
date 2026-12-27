@@ -6,17 +6,15 @@ import com.tumipay.model.custodyevent.CustodyEventType;
 import com.tumipay.model.custodyevent.EventDisposition;
 import com.tumipay.model.custodyevent.EventLease;
 import com.tumipay.model.custodyevent.TransferGuard;
-import com.tumipay.model.money.MinorUnits;
 import com.tumipay.model.transfer.ChainAddress;
 import com.tumipay.model.transfer.OnChainTransfer;
 import com.tumipay.model.transfer.TransferFacts;
 import com.tumipay.model.transfer.TransferIdentity;
 import com.tumipay.persistence.exception.EventLeaseLost;
+import com.tumipay.persistence.mapper.NumericColumn;
 import com.tumipay.persistence.mapper.PayInEntityMapper;
 import com.tumipay.persistence.projection.CustodyObservation;
 import jakarta.persistence.EntityManager;
-import java.math.BigDecimal;
-import java.math.BigInteger;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -53,7 +51,7 @@ public final class CustodyObservationRepository {
             ChainAddress.evm(network, (String) row[6]),
             Optional.ofNullable((String) row[7]),
             Optional.ofNullable((String) row[8]).map(token -> ChainAddress.evm(network, token)),
-            new MinorUnits(integer(row[9])),
+            NumericColumn.minorUnits(row[9]),
             ((Number) row[10]).longValue(),
             ((Number) row[11]).intValue(),
             PayInEntityMapper.instant(row[12]),
@@ -75,7 +73,7 @@ public final class CustodyObservationRepository {
                     resolved,
                     ChainAddress.evm(identity.networkCode(), (String) row[3]),
                     ChainAddress.evm(identity.networkCode(), (String) row[0]),
-                    new MinorUnits(integer(row[4])),
+                    NumericColumn.minorUnits(row[4]),
                     ((Number) row[5]).longValue(),
                     PayInEntityMapper.instant(row[6])));
     return new TransferGuard(identity, facts, (Boolean) row[7], (Boolean) row[8]);
@@ -204,9 +202,5 @@ public final class CustodyObservationRepository {
       case AWAITING_ADDRESS -> "PENDING";
       case UNKNOWN_ADDRESS, INVALID_DEPLOYMENT -> "QUARANTINED";
     };
-  }
-
-  private static BigInteger integer(Object value) {
-    return value instanceof BigDecimal decimal ? decimal.toBigIntegerExact() : (BigInteger) value;
   }
 }

@@ -17,7 +17,6 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 public final class JpaNotificationDeliveries implements NotificationDeliveryRepository {
@@ -61,9 +60,7 @@ public final class JpaNotificationDeliveries implements NotificationDeliveryRepo
   public JpaNotificationDeliveries(
       EntityManager entityManager, PlatformTransactionManager transactions) {
     this.entityManager = entityManager;
-    this.transaction = new TransactionTemplate(transactions);
-    this.transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-    this.transaction.setTimeout(5);
+    this.transaction = StorageTransactions.independentWrite(transactions);
   }
 
   @Override

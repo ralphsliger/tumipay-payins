@@ -12,10 +12,9 @@ import com.tumipay.model.ledger.PostingSide;
 import com.tumipay.model.ledger.SettlementAccounts;
 import com.tumipay.model.money.MinorUnits;
 import com.tumipay.model.transfer.TransferIdentity;
+import com.tumipay.persistence.mapper.NumericColumn;
 import com.tumipay.persistence.mapper.PayInEntityMapper;
 import jakarta.persistence.EntityManager;
-import java.math.BigDecimal;
-import java.math.BigInteger;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -109,7 +108,7 @@ public final class JournalRepository {
     UUID payInId = (UUID) row[1];
     TransferIdentity transfer =
         TransferIdentity.evm((String) row[2], (String) row[3], ((Number) row[4]).intValue());
-    MinorUnits amount = new MinorUnits(integer(row[5]));
+    MinorUnits amount = NumericColumn.minorUnits(row[5]);
     Instant recordedAt = PayInEntityMapper.instant(row[7]);
     List<LedgerPosting> postings = postings(entryId);
     if (EntryKind.valueOf((String) row[0]) == EntryKind.SETTLEMENT) {
@@ -144,13 +143,9 @@ public final class JournalRepository {
               Optional.ofNullable((UUID) row[3]));
       postings.add(
           new LedgerPosting(
-              account, PostingSide.valueOf((String) row[4]), new MinorUnits(integer(row[5]))));
+              account, PostingSide.valueOf((String) row[4]), NumericColumn.minorUnits(row[5])));
     }
     return postings;
-  }
-
-  private static BigInteger integer(Object value) {
-    return value instanceof BigDecimal decimal ? decimal.toBigIntegerExact() : (BigInteger) value;
   }
 
   private AssetDeployment deployment(UUID deploymentId) {

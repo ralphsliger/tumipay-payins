@@ -5,6 +5,7 @@ import com.tumipay.model.exception.ApplicationProblem;
 import com.tumipay.model.ledger.JournalEntry;
 import com.tumipay.model.payin.DepositAddress;
 import com.tumipay.model.payin.PayIn;
+import com.tumipay.model.payin.PayInSnapshot;
 import com.tumipay.model.transfer.ChainAddress;
 import com.tumipay.persistence.entity.PayInEntity;
 import com.tumipay.persistence.mapper.PayInEntityMapper;
@@ -37,14 +38,28 @@ public final class PayInRepository {
     return entity;
   }
 
+  public boolean exists(UUID payInId) {
+    return (boolean)
+        entityManager
+            .createNativeQuery("SELECT EXISTS(SELECT 1 FROM pay_in WHERE id = :id)")
+            .setParameter("id", payInId)
+            .getSingleResult();
+  }
+
+  public Optional<PayInSnapshot> findSnapshot(UUID payInId) {
+    return Optional.ofNullable(entityManager.find(PayInEntity.class, payInId)).map(this::snapshot);
+  }
+
+  private PayInSnapshot snapshot(PayInEntity entity) {
+    return PayInEntityMapper.snapshot(
+        entity,
+        assets.findDeployment(entity.deploymentId()).orElseThrow(),
+        depositAddress(entity.id()));
+  }
+
   public PayIn restore(PayInEntity entity) {
     return PayIn.restore(
-        PayInEntityMapper.snapshot(
-            entity,
-            assets.findDeployment(entity.deploymentId()).orElseThrow(),
-            depositAddress(entity.id())),
-        settlement(entity),
-        entity.reversalEntryId().flatMap(journals::find));
+        snapshot(entity), settlement(entity), entity.reversalEntryId().flatMap(journals::find));
   }
 
   public Optional<JournalEntry> settlement(PayInEntity entity) {

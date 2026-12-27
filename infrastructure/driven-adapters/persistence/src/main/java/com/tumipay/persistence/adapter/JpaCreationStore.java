@@ -14,6 +14,7 @@ import com.tumipay.model.payin.PayInChange;
 import com.tumipay.model.time.TimestampPrecision;
 import com.tumipay.persistence.entity.PayInEntity;
 import com.tumipay.persistence.exception.AllocationLeaseLost;
+import com.tumipay.persistence.exception.StorageFailure;
 import com.tumipay.persistence.payload.CreationPayloads;
 import com.tumipay.persistence.payload.StoredCreationReply;
 import com.tumipay.persistence.repository.AddressAllocationRepository;
@@ -24,7 +25,6 @@ import com.tumipay.persistence.repository.PayInChangeRepository;
 import com.tumipay.persistence.repository.PayInRepository;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceException;
-import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -34,14 +34,11 @@ import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 public final class JpaCreationStore implements CreationStore {
-
-  private static final String UNIQUE_VIOLATION = "23505";
 
   private final TransactionTemplate transaction;
   private final Clock clock;
@@ -63,9 +60,7 @@ public final class JpaCreationStore implements CreationStore {
       Duration leaseDuration) {
     this.clock = clock;
     this.payloads = payloads;
-    this.transaction = new TransactionTemplate(transactions);
-    this.transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-    this.transaction.setTimeout(5);
+    this.transaction = StorageTransactions.independentWrite(transactions);
     this.creations = new CreationRepository(entityManager);
     this.allocations =
         new AddressAllocationRepository(
@@ -86,12 +81,12 @@ public final class JpaCreationStore implements CreationStore {
     try {
       return transaction.execute(status -> saveOrder(order));
     } catch (PersistenceException exception) {
-      if (isUniqueViolation(exception)) {
+      if (StorageFailure.isUniqueViolation(exception)) {
         return findConcurrentCreation(order);
       }
-      throw unavailable();
+      throw StorageFailure.unavailable();
     } catch (TransactionException exception) {
-      throw unavailable();
+      throw StorageFailure.unavailable();
     }
   }
 
@@ -220,17 +215,8 @@ public final class JpaCreationStore implements CreationStore {
     try {
       return operation.get();
     } catch (PersistenceException | TransactionException exception) {
-      throw unavailable();
+      throw StorageFailure.unavailable();
     }
-  }
-
-  private static boolean isUniqueViolation(PersistenceException exception) {
-    for (Throwable cause = exception; cause != null; cause = cause.getCause()) {
-      if (cause instanceof SQLException sql && UNIQUE_VIOLATION.equals(sql.getSQLState())) {
-        return true;
-      }
-    }
-    return false;
   }
 
   private Instant now() {
@@ -239,9 +225,5 @@ public final class JpaCreationStore implements CreationStore {
 
   private static CreationOutcome busy(UUID payInId) {
     return new CreationOutcome(payInId, CreationOutcome.Status.BUSY, 1);
-  }
-
-  private static ApplicationProblem unavailable() {
-    return new ApplicationProblem(ApplicationProblem.Kind.STORAGE_UNAVAILABLE);
   }
 }

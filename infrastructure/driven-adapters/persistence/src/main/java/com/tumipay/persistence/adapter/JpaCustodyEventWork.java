@@ -39,7 +39,6 @@ import org.slf4j.spi.LoggingEventBuilder;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -70,9 +69,7 @@ public final class JpaCustodyEventWork implements CustodyEventWork {
       int maximumAttempts,
       Duration leaseDuration) {
     this.entityManager = entityManager;
-    this.transaction = new TransactionTemplate(transactions);
-    this.transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-    this.transaction.setTimeout(5);
+    this.transaction = StorageTransactions.independentWrite(transactions);
     this.assets = assets;
     this.clock = clock;
     this.maximumAttempts = maximumAttempts;
